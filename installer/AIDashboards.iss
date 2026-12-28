@@ -81,11 +81,11 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Data, Command: String;
+  Data, Settings, Command: String;
 begin
   if CurStep <> ssPostInstall then exit;
 
-  Command := 'binPath= "\"' + ExpandConstant('{app}') + '\AIDashboards.Web.exe\" --urls {#Address}"';
+  Command := 'binPath= "\"' + ExpandConstant('{app}') + '\AIDashboards.Web.exe\""';
   { Its own low-rights account, not the system account. }
   if not ServiceExists then
     Require('sc.exe', 'create {#Service} ' + Command + ' start= auto obj= "NT SERVICE\{#Service}" DisplayName= "AI Dashboards"',
@@ -97,6 +97,11 @@ begin
   { Only the service and administrators may read the app's data. }
   Data := ExpandConstant('{commonappdata}\AIDashboards');
   ForceDirectories(Data);
+  { The address is kept with the data, so an upgrade does not undo what was set there. }
+  Settings := Data + '\settings.json';
+  if not FileExists(Settings) then
+    if not SaveStringToFile(Settings, '{' + #13#10 + '  "Urls": "{#Address}"' + #13#10 + '}' + #13#10, False) then
+      RaiseException('Setup could not write ' + Settings + '.');
   Require('icacls.exe', '"' + Data + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F "NT SERVICE\{#Service}:(OI)(CI)M"',
     'protect the data folder');
 

@@ -150,7 +150,10 @@ A hostile name can at worst cause a poor suggestion, which the user sees before 
 - Password required, with a delay after failed tries.
 - A lost administrator password is reset with a command on the computer itself, never on a web page. Anyone who can write
   to the data folder can do it. Once installed, that is the service and administrators of the computer.
-- Network access is an explicit setting and requires HTTPS.
+- Network access is an explicit setting and requires HTTPS: the app stops at start-up when an address would answer other
+  computers over plain http. Help has the steps.
+- The computer's own settings are in `settings.json` in the data folder. It can hold a certificate password, which the
+  folder's permissions protect.
 - Allowed host names are listed, to stop DNS rebinding.
 - Database connections are encrypted by default, with certificate checking.
 

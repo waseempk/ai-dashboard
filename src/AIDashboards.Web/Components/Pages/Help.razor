@@ -58,9 +58,19 @@
         choose who sees your cards. They see the same numbers and rows, read through the app's database login.
     </p>
     <p>
-        To let other computers reach the app, a technical person sets <code>Urls</code> to an <b>https</b> address with
-        a certificate, and adds the server's name to <code>AllowedHosts</code>. Out of the box only this computer can
-        open it. Do not use plain http across a network: passwords could be read.
+        Out of the box only this computer can open the app. To let others on your network reach it, a technical person:
+    </p>
+    <ol>
+        <li>Gets a certificate for this computer's name, as a <code>.pfx</code> file, and copies it into
+            <code>C:\ProgramData\AIDashboards</code>.</li>
+        <li>Opens Notepad with <b>Run as administrator</b> and changes <code>settings.json</code> in that folder to the
+            text below, with the computer's name, the file's name and its password.</li>
+        <li>Allows the port in the firewall, and restarts the "AI Dashboards" service.</li>
+    </ol>
+    <pre><code>@NetworkSettings</code></pre>
+    <p>
+        The app does not start with a plain <code>http</code> network address, because passwords could be read. If it
+        does not start, the reason is in <code>startup-error.txt</code> in the same folder. Upgrades keep these settings.
     </p>
 
     <h2>Arrange the dashboard</h2>
@@ -97,3 +107,23 @@
         A copy is made there before an upgrade changes it. Uninstalling keeps this folder.
     </p>
 </section>
+
+@code {
+    private const string NetworkSettings = """
+        {
+          "AllowedHosts": "localhost;dashboards.example.local",
+          "Kestrel": {
+            "Endpoints": {
+              "ThisComputer": { "Url": "http://localhost:5140" },
+              "Network": {
+                "Url": "https://0.0.0.0:5443",
+                "Certificate": {
+                  "Path": "C:/ProgramData/AIDashboards/dashboards.pfx",
+                  "Password": "the file's password"
+                }
+              }
+            }
+          }
+        }
+        """;
+}

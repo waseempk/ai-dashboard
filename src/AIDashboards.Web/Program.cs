@@ -26,6 +26,28 @@ var dataDirectory = Path.GetFullPath(
 if (resetting) return await PasswordReset.RunAsync(args, dataDirectory, PasswordReset.AskHidden, Console.Out);
 Directory.CreateDirectory(dataDirectory);
 
+var errorFile = Path.Combine(dataDirectory, NetworkRules.ErrorFile);
+string? problem;
+try
+{
+    builder.Configuration.AddJsonFile(Path.Combine(dataDirectory, NetworkRules.SettingsFile), optional: true, reloadOnChange: false);
+    // What was typed to start the app still wins.
+    builder.Configuration.AddCommandLine(args);
+    problem = NetworkRules.Problem(builder.Configuration);
+}
+catch (InvalidDataException error)
+{
+    problem = $"{NetworkRules.SettingsFile} cannot be read. {error.GetBaseException().Message}";
+}
+if (problem is not null)
+{
+    // A service has no window to show this in.
+    File.WriteAllText(errorFile, problem);
+    Console.Error.WriteLine($"AI Dashboards did not start. {problem}");
+    return 1;
+}
+File.Delete(errorFile);
+
 var keys = builder.Services.AddDataProtection()
     .SetApplicationName("AIDashboards")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));
@@ -52,6 +74,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     o.AccessDeniedPath = "/";
     o.Cookie.Name = "aidashboards";
     o.Cookie.SameSite = SameSiteMode.Strict;
+    // Always over https. Plain http only ever answers on this computer.
+    o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
     o.ExpireTimeSpan = TimeSpan.FromDays(7);
     // A switched-off account, or one whose password changed, is signed out on its next request.
     o.Events.OnValidatePrincipal = async context =>
@@ -61,6 +85,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         if (await AccountService.FindAsync(db, context.Principal!) is null) context.RejectPrincipal();
     };
 });
+builder.Services.AddAntiforgery(o => o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest);
 builder.Services.AddAuthorization();
 builder.Services.AddCascadingAuthenticationState();
 

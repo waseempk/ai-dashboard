@@ -12,7 +12,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 3 | [Edit a saved connection](#3-edit-a-saved-connection) | Feature | High | Done |
 | 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | Done |
 | 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | Done |
-| 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | To do |
+| 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | Done |
 | 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
 | 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
 | | **P1: before a paid release** | | | |
@@ -134,6 +134,11 @@ also started with `--urls`, which appears to override the `Urls` setting that He
 - The sign-in cookie is marked secure when HTTPS is used on a network.
 - The documented steps work on an installed copy and survive an upgrade.
 
+**Result (28 December 2026).** The app stops at start-up and writes the reason to `startup-error.txt` in the data folder. The
+service no longer has a fixed address: it reads `settings.json` in the data folder, which Setup writes once and upgrades keep.
+Help has the steps. 228 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Tried with a development copy
+over HTTPS, and the installer script compiles. The installed service and an upgrade are still to be tried in task 7.
+
 ### 7. Rebuild and test the installer
 
 **Problem.** `artifacts/AIDashboards-Setup-0.1.0.exe` is from 24 December, before users, sharing and several databases. It
@@ -144,6 +149,7 @@ has never been run.
 **Done when**
 - Install, first sign-in, sample data, a real database, restart, upgrade and uninstall are tried and noted.
 - Upgrading keeps users, cards and connections.
+- Opening the app to a network works with the steps in Help, and an upgrade keeps `settings.json`.
 - `reset-password` works with administrator rights and is refused without them.
 - Connecting to SQL Server on the same PC works as the service account, or the app explains why not.
 
