@@ -198,7 +198,7 @@ table.choose label { display: flex; gap: .6rem; align-items: center; cursor: poi
 .trend { font-weight: 600; margin: .25rem 0 .5rem; }
 .trend.up { color: var(--clear); }
 .trend.down { color: var(--overdue); }
-table.share th label { display: flex; gap: .4rem; align-items: center; }
+table.share th label { display: flex; flex-direction: column; gap: .4rem; align-items: center; }
 table.share td + td { text-align: center; }
 table.grid select, table.grid input[type=password] { font: inherit; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: 6px; margin-right: .5rem; }
 .steps { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 0 0 1rem; }

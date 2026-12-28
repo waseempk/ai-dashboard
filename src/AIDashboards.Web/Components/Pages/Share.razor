@@ -7,7 +7,7 @@
 <PageTitle>Share your dashboard</PageTitle>
 
 <PageHead Title="Share your dashboard">
-    <Lead>Tick who sees each of your cards. They get the same numbers, and arrange them their own way. Only you can change a card.</Lead>
+    <Lead>Choose who sees each of your cards. "Totals" shows the numbers only. "Totals and records" also shows the rows behind them, with everything in their columns, and the query. Only you can change a card.</Lead>
 </PageHead>
 
 @if (_rows is null)
@@ -39,11 +39,17 @@ else
                     <th>Card</th>
                     @foreach (var person in _people)
                     {
-                        var everything = _rows.All(r => r.With.Contains(person.Id));
+                        var same = _rows.Select(r => Value(r, person.Id)).Distinct().ToList();
                         <th>
                             <label>
-                                <input type="checkbox" checked="@everything" @onchange="e => All(person.Id, e.Value is true)" />
                                 @Name(person)
+                                <select @onchange="e => All(person.Id, e.Value?.ToString())">
+                                    @if (same.Count > 1)
+                                    {
+                                        <option value="mixed" selected>Mixed</option>
+                                    }
+                                    @Choices(same.Count > 1 ? null : same[0])
+                                </select>
                             </label>
                         </th>
                     }
@@ -57,15 +63,16 @@ else
                         @foreach (var person in _people)
                         {
                             <td>
-                                <input type="checkbox" aria-label="@($"Share {row.Title} with {Name(person)}")"
-                                       checked="@row.With.Contains(person.Id)" @onchange="e => Set(row, person.Id, e.Value is true)" />
+                                <select aria-label="@($"What {Name(person)} sees of {row.Title}")" @onchange="e => Set(row, person.Id, e.Value?.ToString())">
+                                    @Choices(Value(row, person.Id))
+                                </select>
                             </td>
                         }
                     </tr>
                 }
             </tbody>
         </table>
-        <p class="muted">Tick a person's name to share your whole dashboard with them. A card you add later stays private until you tick it here.</p>
+        <p class="muted">The box under a person's name changes all your cards for them. A card you add later stays private until you share it here.</p>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync">Save sharing</MudButton>
     </section>
 }
@@ -84,16 +91,27 @@ else
 
     private static string Name(UserInfo user) => user.DisplayName.Length > 0 ? user.DisplayName : user.UserName;
 
-    private void Set(ShareRow row, int userId, bool on)
+    private const string Not = "no", Totals = "totals", Records = "records";
+
+    private static string Value(ShareRow row, int userId) =>
+        row.With.TryGetValue(userId, out var records) ? records ? Records : Totals : Not;
+
+    private static RenderFragment Choices(string? chosen) => @<text>
+        <option value="@Not" selected="@(chosen == Not)">Not shared</option>
+        <option value="@Totals" selected="@(chosen == Totals)">Totals</option>
+        <option value="@Records" selected="@(chosen == Records)">Totals and records</option>
+    </text>;
+
+    private void Set(ShareRow row, int userId, string? choice)
     {
-        if (on) row.With.Add(userId);
-        else row.With.Remove(userId);
+        if (choice is Totals or Records) row.With[userId] = choice == Records;
+        else if (choice == Not) row.With.Remove(userId);
         _saved = false;
     }
 
-    private void All(int userId, bool on)
+    private void All(int userId, string? choice)
     {
-        foreach (var row in _rows!) Set(row, userId, on);
+        foreach (var row in _rows!) Set(row, userId, choice);
     }
 
     private async Task SaveAsync()

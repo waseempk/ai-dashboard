@@ -86,6 +86,10 @@ else
     {
         <MudAlert Severity="Severity.Warning">@data.Error</MudAlert>
     }
+    else if (!card.HasRows)
+    {
+        <p class="muted">@(card.SharedBy.Length > 0 ? card.SharedBy : "The owner") shared the totals of this card with you, not the records behind them.</p>
+    }
     else if (data.Rows is { } rows)
     {
         <section class="drill-table">

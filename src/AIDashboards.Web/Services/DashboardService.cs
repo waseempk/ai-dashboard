@@ -28,13 +28,15 @@ public sealed record DashboardCard(
     /// <summary>False for a card somebody else made and shared.</summary>
     public bool Mine { get; init; } = true;
     public string SharedBy { get; init; } = "";
+    /// <summary>False when its owner shared the totals only.</summary>
+    public bool HasRows { get; init; } = true;
     /// <summary>The database it reads, named only when there is more than one.</summary>
     public string Database { get; init; } = "";
     public string DbType { get; init; } = "";
 }
 
-/// <summary>A card its owner can share, and who has it now.</summary>
-public sealed record ShareRow(int CardId, string Title, HashSet<int> With);
+/// <summary>A card its owner can share, and who has it now: true with its records, false with the totals only.</summary>
+public sealed record ShareRow(int CardId, string Title, Dictionary<int, bool> With);
 
 public sealed record CardDates(DateOnly? From, DateOnly? To);
 
@@ -362,14 +364,18 @@ public sealed class DashboardService(
             var place = places[card.Id];
             var database = databases[card.ConnectionId];
             var own = card.OwnerId == me.Id;
+            var hasRows = own || place.WithRows;
             list.Add(new DashboardCard(card.Id, Current(card), version.RuleText, place.SortOrder,
-                latest?.Status ?? ResultStatus.Ok, latest?.Message,
+                latest?.Status ?? ResultStatus.Ok,
+                // The full message names the new value, which is more than a total.
+                card.State == CardState.CheckMe && !hasRows ? "A new value appeared. The owner of this card has to say what it means." : latest?.Message,
                 shown?.ValuesJson is { } json ? JsonSerializer.Deserialize<CardResult>(json, CardDefinition.Json) : null,
                 shown is null ? null : DateTime.SpecifyKind(shown.RefreshedUtc, DateTimeKind.Utc),
                 card.State, own && me.CanEdit && card.ReviewJson is not null, place.Section)
             {
                 Conditions = Conditions(card),
                 Mine = own,
+                HasRows = hasRows,
                 SharedBy = own ? "" : owners.GetValueOrDefault(card.OwnerId, ""),
                 Database = databases.Count > 1 ? database.Name : "",
                 DbType = database.DbType,
@@ -455,7 +461,7 @@ public sealed class DashboardService(
     /// <summary>The query the saved card becomes. It is built from the definition each time, with no AI.</summary>
     public async Task<string> QueryAsync(int cardId, CardDates? range = null, CancellationToken cancel = default)
     {
-        await RequireOnDashboardAsync(cardId);
+        await RequireOnDashboardAsync(cardId, rows: true);
         await using var db = await factory.CreateDbContextAsync(cancel);
         var card = Current(await db.Cards.AsNoTracking().Include(c => c.Versions).SingleAsync(c => c.Id == cardId, cancel));
         var (provider, context) = await OpenAsync(db, cardId, range, cancel);
@@ -465,11 +471,13 @@ public sealed class DashboardService(
             .Replace(" LEFT JOIN ", "\nLEFT JOIN ").Replace(" GROUP BY ", "\nGROUP BY ")));
     }
 
+    /// <summary>A card with its records. They are not read for a person who was given the totals only.</summary>
     public async Task<(DashboardCard Card, DetailRows? Rows, string? Error)?> RowsAsync(int cardId, CardDates? range = null,
         CancellationToken cancel = default)
     {
         var card = (await LoadAsync(range, cancel, cardId)).FirstOrDefault();
         if (card is null) return null;
+        if (!card.HasRows) return (card, null, null);
 
         await using var db = await factory.CreateDbContextAsync(cancel);
         var (provider, context) = await OpenAsync(db, cardId, range, cancel);
@@ -558,14 +566,15 @@ public sealed class DashboardService(
         await db.Connections.ExecuteUpdateAsync(c => c.SetProperty(x => x.RefreshMinutes, minutes));
     }
 
-    private async Task RequireOnDashboardAsync(int cardId)
+    private async Task RequireOnDashboardAsync(int cardId, bool rows = false)
     {
         var me = await current.GetAsync();
         await using var db = await factory.CreateDbContextAsync();
         var allowed = Access.Databases(db, me);
-        if (!await db.Cards.AnyAsync(c => c.Id == cardId && c.Places.Any(p => p.UserId == me.Id) &&
+        if (!await db.Cards.AnyAsync(c => c.Id == cardId && c.Places.Any(p => p.UserId == me.Id && (!rows || p.WithRows || c.OwnerId == me.Id)) &&
                                           (c.OwnerId != me.Id || allowed.Contains(c.ConnectionId))))
-            throw new UnauthorizedAccessException("That card is not on your dashboard.");
+            throw new UnauthorizedAccessException(rows
+                ? "This card was not shared with you with its records." : "That card is not on your dashboard.");
     }
 
     /// <summary>The owner removes the card for everyone. Anybody else only takes it off their own dashboard.</summary>
@@ -692,14 +701,14 @@ public sealed class DashboardService(
             .Where(c => c.State != CardState.Proposed)
             .OrderBy(c => c.Id).ToListAsync();
         return cards.Select(c => new ShareRow(c.Id, Current(c).Title,
-            c.Places.Where(p => p.UserId != me.Id).Select(p => p.UserId).ToHashSet())).ToList();
+            c.Places.Where(p => p.UserId != me.Id).ToDictionary(p => p.UserId, p => p.WithRows))).ToList();
     }
 
     /// <summary>
-    /// Makes these people, and no others, see each card. A new one lands in a section of the same name as
+    /// Makes these people, and no others, see each card: true with its records, false with the totals only. A new one lands in a section of the same name as
     /// the owner's, and is then theirs to move. Only the owner's own cards can be shared.
     /// </summary>
-    public async Task ShareAsync(IReadOnlyDictionary<int, HashSet<int>> wanted)
+    public async Task ShareAsync(IReadOnlyDictionary<int, Dictionary<int, bool>> wanted)
     {
         var me = await current.RequireAsync(UserRole.Editor);
         await using var db = await factory.CreateDbContextAsync();
@@ -709,10 +718,15 @@ public sealed class DashboardService(
         foreach (var card in cards)
         {
             var section = card.Places.FirstOrDefault(p => p.UserId == me.Id)?.Section ?? "";
-            db.CardPlaces.RemoveRange(card.Places.Where(p => users.ContainsKey(p.UserId) && !wanted[card.Id].Contains(p.UserId)));
-            foreach (var id in wanted[card.Id].Where(id => users.ContainsKey(id) && card.Places.All(p => p.UserId != id)))
+            db.CardPlaces.RemoveRange(card.Places.Where(p => users.ContainsKey(p.UserId) && !wanted[card.Id].ContainsKey(p.UserId)));
+            foreach (var (id, withRows) in wanted[card.Id].Where(w => users.ContainsKey(w.Key)))
             {
-                db.CardPlaces.Add(new CardPlace { CardId = card.Id, UserId = id, Section = section });
+                if (card.Places.FirstOrDefault(p => p.UserId == id) is { } there)
+                {
+                    there.WithRows = withRows;
+                    continue;
+                }
+                db.CardPlaces.Add(new CardPlace { CardId = card.Id, UserId = id, Section = section, WithRows = withRows });
                 var names = Names(users[id].SectionsJson);
                 if (section.Length > 0 && !names.Contains(section))
                     users[id].SectionsJson = JsonSerializer.Serialize(names.Append(section));

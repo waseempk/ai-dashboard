@@ -188,12 +188,32 @@ public sealed class DashboardServiceTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ReopenAsync(id));
 
         app.Signed = admin;
-        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [id] = [sam.Id] });
+        await app.Dashboard.ShareAsync(new Dictionary<int, Dictionary<int, bool>> { [id] = new() { [sam.Id] = false } });
         app.Signed = viewer;
         var shared = Assert.Single(await app.Dashboard.LoadAsync());
         Assert.Equal((false, false, "Orders"), (shared.Mine, shared.CanReview, shared.Section));
         Assert.Equal(["Orders"], await app.Dashboard.SectionsAsync());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.ShareRowsAsync());
+
+        // Totals only: the service refuses the records and the query, for chosen dates too.
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        foreach (var range in new[] { null, new CardDates(today.AddDays(-10), today) })
+        {
+            var totals = (await app.Dashboard.RowsAsync(id, range))!.Value;
+            Assert.Equal((false, null, null), (totals.Card.HasRows, totals.Rows, totals.Error));
+            Assert.NotNull(totals.Card.Result);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.QueryAsync(id, range));
+        }
+        await using (var db = app.CreateDbContext()) await db.Cards.ExecuteUpdateAsync(c => c.SetProperty(x => x.State, CardState.CheckMe));
+        Assert.DoesNotContain("Say what", (await app.CardAsync(id)).Message);
+
+        app.Signed = admin;
+        Assert.False(Assert.Single(await app.Dashboard.ShareRowsAsync()).With[sam.Id]);
+        Assert.Equal(15, (await app.Dashboard.RowsAsync(id))!.Value.Rows!.Rows.Count);
+        await app.Dashboard.ShareAsync(new Dictionary<int, Dictionary<int, bool>> { [id] = new() { [sam.Id] = true } });
+        app.Signed = viewer;
+        Assert.Equal(15, (await app.Dashboard.RowsAsync(id))!.Value.Rows!.Rows.Count);
+        Assert.Contains("SELECT", await app.Dashboard.QueryAsync(id));
 
         // Taking it off their own dashboard leaves the owner's.
         await app.Dashboard.RemoveAsync(id);
@@ -234,7 +254,7 @@ public sealed class DashboardServiceTests
         await app.Connections.SelectAsync(database);
         Assert.NotNull(await app.Reviews.PrepareAsync());
         await app.Reviews.ConfirmAsync(live);
-        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [live] = [viewer.Id] });
+        await app.Dashboard.ShareAsync(new Dictionary<int, Dictionary<int, bool>> { [live] = new() { [viewer.Id] = false } });
 
         app.Signed = admin;
         await app.Connections.SetAccessAsync(editor.Id, database, false);
@@ -251,7 +271,7 @@ public sealed class DashboardServiceTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ConfirmAsync(waiting));
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => app.Reviews.PrepareAsync());
         // Sharing is refused by leaving it as it was.
-        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [live] = [] });
+        await app.Dashboard.ShareAsync(new Dictionary<int, Dictionary<int, bool>> { [live] = [] });
 
         // The person it was shared with keeps it, and it is still refreshed.
         await app.Dashboard.RefreshAsync();
@@ -286,6 +306,8 @@ public sealed class DashboardServiceTests
             await db.Database.MigrateAsync();
         }
         Assert.Equal([(users["editor"], database), (users["maker"], database)], (await app.Connections.AccessAsync()).Order());
+        // A card shared before could be opened with its records, and still can.
+        await using (var db = app.CreateDbContext()) Assert.True((await db.CardPlaces.SingleAsync()).WithRows);
     }
 
     [SqlServerFact]

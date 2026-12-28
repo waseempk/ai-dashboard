@@ -36,6 +36,8 @@ public sealed class CardPlace
     public int UserId { get; set; }
     public string Section { get; set; } = "";
     public int SortOrder { get; set; }
+    /// <summary>The owner also shared the records and the query, not only the totals. Their own card always has them.</summary>
+    public bool WithRows { get; set; }
 }
 
 public sealed class Connection

@@ -19,7 +19,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | Done |
 | 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | Needs you |
 | 11 | [Access per database](#11-access-per-database) | Security | Medium | Done |
-| 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
+| 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | Done |
 | 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
 | 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
 | 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
@@ -220,6 +220,10 @@ card with keep it, and it keeps refreshing.
 **Done when**
 - The owner chooses "totals only" or "totals and rows" for each share, and totals only is the default for new ones.
 - Rows and query are refused by the service for a person with totals only, not just hidden.
+
+**Result (28 December 2026).** Share now has "Not shared", "Totals" and "Totals and records" for each person and card. The service
+refuses the records and the query for totals only, and a message about a new status no longer names the value to them. Cards
+shared before the upgrade keep their records.
 
 ### 13. Audit log
 

@@ -537,7 +537,7 @@ else
         {
             <p class="note">This card has no date, so the date filter does not change it.</p>
         }
-        <a class="quiet-button mr-3" href="@CardLink(card)">See the records</a>
+        <a class="quiet-button mr-3" href="@CardLink(card)">@(card.HasRows ? "See the records" : "Open the card")</a>
         <button type="button" class="quiet-button" aria-expanded="@(_explain == card.Id ? "true" : "false")"
                 @onclick="() => ToggleExplain(card.Id)">How is this calculated?</button>
         <CardActions Id="card.Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="ReloadAsync" />
@@ -559,7 +559,10 @@ else
                 <section class="box note-box">
                     <h3>Refresh uses no AI</h3>
                     <p>The app saved this card when you approved it, and runs the same query each time.</p>
-                    <button type="button" class="quiet-button" @onclick="() => ShowQueryAsync(card.Id)">Show the query</button>
+                    @if (card.HasRows)
+                    {
+                        <button type="button" class="quiet-button" @onclick="() => ShowQueryAsync(card.Id)">Show the query</button>
+                    }
                     @if (_query is not null)
                     {
                         <pre class="script">@_query</pre>
