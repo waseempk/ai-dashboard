@@ -1,0 +1,231 @@
+using System.Text.Json;
+using AIDashboards.Ai;
+using AIDashboards.Data;
+using AIDashboards.Db;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+namespace AIDashboards.Web.Services;
+
+public sealed record ConnectionInfo(int Id, string Name, string DbType, bool CanWrite);
+
+/// <summary>The connected databases. Their settings are only ever stored encrypted.</summary>
+public sealed class ConnectionService(
+    IDbContextFactory<AppDbContext> factory, IDataProtectionProvider protection, ICurrentUser current)
+{
+    private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
+
+    public async Task<List<ConnectionInfo>> ListAsync()
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        return await db.Connections.AsNoTracking().OrderBy(c => c.Id)
+            .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.CanWrite)).ToListAsync();
+    }
+
+    /// <summary>The database the signed-in person is working with: their choice, or the first.</summary>
+    public async Task<ConnectionInfo?> CurrentAsync()
+    {
+        var all = await ListAsync();
+        var me = await current.GetAsync();
+        await using var db = await factory.CreateDbContextAsync();
+        var chosen = await db.Users.Where(u => u.Id == me.Id).Select(u => u.ConnectionId).FirstOrDefaultAsync();
+        return all.FirstOrDefault(c => c.Id == chosen) ?? all.FirstOrDefault(c => c.DbType != "sqlite") ?? all.FirstOrDefault();
+    }
+
+    public async Task SelectAsync(int connectionId)
+    {
+        var me = await current.RequireAsync(UserRole.Editor);
+        await using var db = await factory.CreateDbContextAsync();
+        await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connectionId));
+    }
+
+    /// <summary>Saves a tested connection beside the others. The sample business makes way for real data.</summary>
+    public async Task SaveAsync(string dbType, ServerSettings settings, bool canWrite, string timeZone, int yearStartMonth)
+    {
+        var me = await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        foreach (var sample in await db.Connections.Where(c => c.DbType == "sqlite").Select(c => c.Id).ToListAsync())
+            await DeleteAsync(db, sample);
+
+        var names = await db.Connections.Select(c => c.Name).ToListAsync();
+        var name = names.Contains(settings.Database) ? $"{settings.Database} on {settings.Server}" : settings.Database;
+        var connection = new Connection
+        {
+            Name = name,
+            DbType = DatabaseKinds.Get(dbType).Id,
+            ProtectedSettings = _protector.Protect(JsonSerializer.Serialize(settings)),
+            CanWrite = canWrite,
+            TimeZone = timeZone,
+            FinancialYearStartMonth = yearStartMonth,
+            RefreshMinutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(),
+        };
+        db.Connections.Add(connection);
+        await db.SaveChangesAsync();
+        await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connection.Id));
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>Forgets a database, with its cards on everyone's dashboard.</summary>
+    public async Task RemoveAsync(int connectionId)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await DeleteAsync(db, connectionId);
+        await transaction.CommitAsync();
+    }
+
+    private static async Task DeleteAsync(AppDbContext db, int id)
+    {
+        var cards = db.Cards.Where(c => c.ConnectionId == id).Select(c => c.Id);
+        await db.Results.Where(r => cards.Contains(r.CardId)).ExecuteDeleteAsync();
+        await db.CardPlaces.Where(p => cards.Contains(p.CardId)).ExecuteDeleteAsync();
+        await db.Set<CardVersion>().Where(v => cards.Contains(v.CardId)).ExecuteDeleteAsync();
+        await db.Cards.Where(c => c.ConnectionId == id).ExecuteDeleteAsync();
+        await db.Snapshots.Where(s => s.ConnectionId == id).ExecuteDeleteAsync();
+        await db.AiCalls.Where(c => c.ConnectionId == id).ExecuteDeleteAsync();
+        await db.Answers.Where(a => a.ConnectionId == id).ExecuteDeleteAsync();
+        await db.Connections.Where(c => c.Id == id).ExecuteDeleteAsync();
+    }
+
+    private async Task<int> CurrentIdAsync() =>
+        await CurrentAsync() is { DbType: not "sqlite" } connection
+            ? connection.Id
+            : throw new InvalidOperationException("Connect your own database first.");
+
+    private async Task<Connection> CurrentRowAsync(AppDbContext db, CancellationToken cancel = default)
+    {
+        var id = await CurrentIdAsync();
+        return await db.Connections.SingleAsync(c => c.Id == id, cancel);
+    }
+
+    public async Task<(AnalysisResult Result, DateTime TakenUtc)?> LatestAnalysisAsync(int? connectionId = null)
+    {
+        var id = connectionId ?? (await CurrentAsync())?.Id;
+        await using var db = await factory.CreateDbContextAsync();
+        var snapshot = await db.Snapshots.AsNoTracking().Where(s => s.ConnectionId == id)
+            .OrderByDescending(s => s.Id).FirstOrDefaultAsync();
+        return snapshot is null
+            ? null
+            : (JsonSerializer.Deserialize<AnalysisResult>(snapshot.SchemaJson)!,
+                DateTime.SpecifyKind(snapshot.TakenUtc, DateTimeKind.Utc));
+    }
+
+    /// <summary>Studies the current database. Tables the user added or removed by hand stay that way.</summary>
+    public async Task AnalyseAsync(TableChoices? choices, IProgress<AnalysisProgress> progress, CancellationToken cancel)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        var connection = await CurrentRowAsync(db, cancel);
+        var result = await new SchemaAnalyser(Provider(connection)).RunAsync(choices, progress, cancel);
+
+        db.Snapshots.RemoveRange(db.Snapshots.Where(s => s.ConnectionId == connection.Id));
+        db.Snapshots.Add(new SchemaSnapshot
+        {
+            ConnectionId = connection.Id,
+            TakenUtc = DateTime.UtcNow,
+            SchemaJson = JsonSerializer.Serialize(result),
+            Fingerprint = result.Fingerprint,
+        });
+        await db.SaveChangesAsync(cancel);
+    }
+
+    internal IServerProvider Provider(Connection connection) => DatabaseKinds.Get(connection.DbType).Open(
+        JsonSerializer.Deserialize<ServerSettings>(_protector.Unprotect(connection.ProtectedSettings))!, connection.TimeZone);
+
+    private const string LinkTopic = "link", ManualTopic = "manualLink", ShareTopic = "share", ProfileTopic = "profile";
+
+    private static string Key(Link link) => $"{link.FromTable}.{link.FromColumn}>{link.ToTable}.{link.ToColumn}";
+
+    /// <summary>The links to use: what was found, less those the owner rejected, plus those the owner added.</summary>
+    public async Task<List<Link>> LinksAsync(IReadOnlyList<Link> found, int? connectionId = null)
+    {
+        var id = connectionId ?? (await CurrentAsync())?.Id;
+        await using var db = await factory.CreateDbContextAsync();
+        var rows = await db.Answers.AsNoTracking()
+            .Where(a => a.ConnectionId == id && (a.Topic == LinkTopic || a.Topic == ManualTopic)).ToListAsync();
+        var no = rows.Where(r => r.Topic == LinkTopic && r.AnswerJson.Contains("no")).Select(r => r.ObjectRef).ToHashSet();
+        var yes = rows.Where(r => r.Topic == LinkTopic && r.AnswerJson.Contains("yes")).Select(r => r.ObjectRef).ToHashSet();
+        var links = found.Where(l => !no.Contains(Key(l)))
+            .Select(l => yes.Contains(Key(l)) ? l with { Inferred = false } : l).ToList();
+        links.AddRange(rows.Where(r => r.Topic == ManualTopic)
+            .Select(r => JsonSerializer.Deserialize<Link>(r.AnswerJson)!)
+            .Where(m => !no.Contains(Key(m)) && links.All(l => Key(l) != Key(m))));
+        return links;
+    }
+
+    /// <summary>Remembers which links the owner kept (true) or rejected.</summary>
+    public async Task DecideLinksAsync(IEnumerable<(Link Link, bool Use)> decisions)
+    {
+        foreach (var (link, use) in decisions)
+            await RememberAsync(LinkTopic, Key(link), JsonSerializer.Serialize(new[] { use ? "yes" : "no" }));
+    }
+
+    public async Task AddLinkAsync(Link link)
+    {
+        await RememberAsync(ManualTopic, Key(link), JsonSerializer.Serialize(link));
+        await DecideLinksAsync([(link, true)]);
+    }
+
+    /// <summary>What the app understands about the current database's business, or null before the first time.</summary>
+    public async Task<BusinessProfile?> ProfileAsync()
+    {
+        var id = (await CurrentAsync())?.Id;
+        await using var db = await factory.CreateDbContextAsync();
+        var row = await db.Answers.AsNoTracking().FirstOrDefaultAsync(a => a.ConnectionId == id && a.Topic == ProfileTopic);
+        return row is null ? null : JsonSerializer.Deserialize<BusinessProfile>(row.AnswerJson);
+    }
+
+    public Task SaveProfileAsync(BusinessProfile profile) =>
+        RememberAsync(ProfileTopic, "business", JsonSerializer.Serialize(profile));
+
+    /// <summary>Null until the owner has chosen.</summary>
+    public async Task<bool?> SharesValuesAsync(int? connectionId = null)
+    {
+        var id = connectionId ?? (await CurrentAsync())?.Id;
+        await using var db = await factory.CreateDbContextAsync();
+        var row = await db.Answers.AsNoTracking().FirstOrDefaultAsync(a => a.ConnectionId == id && a.Topic == ShareTopic);
+        return row is null ? null : row.AnswerJson.Contains("yes");
+    }
+
+    public Task ShareValuesAsync(bool share) =>
+        RememberAsync(ShareTopic, "values", JsonSerializer.Serialize(new[] { share ? "yes" : "no" }));
+
+    private async Task RememberAsync(string topic, string objectRef, string json)
+    {
+        // What the app may send or rely on is the administrator's decision.
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var connection = await CurrentRowAsync(db);
+        var row = await db.Answers.FirstOrDefaultAsync(a => a.ConnectionId == connection.Id && a.Topic == topic && a.ObjectRef == objectRef);
+        if (row is null) db.Answers.Add(row = new Answer { ConnectionId = connection.Id, Topic = topic, ObjectRef = objectRef });
+        row.AnswerJson = json;
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Tables and columns as they are now, for adding a link by hand.</summary>
+    public async Task<DatabaseStructure> StructureAsync()
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var connection = await CurrentRowAsync(db);
+        return await Provider(connection).ReadStructureAsync();
+    }
+
+    /// <summary>The user's own choice of tables, kept with the last analysis.</summary>
+    public async Task SetChosenAsync(string table, bool chosen)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        var id = await CurrentIdAsync();
+        await using var db = await factory.CreateDbContextAsync();
+        var snapshot = await db.Snapshots.Where(s => s.ConnectionId == id).OrderByDescending(s => s.Id).FirstAsync();
+        var result = JsonSerializer.Deserialize<AnalysisResult>(snapshot.SchemaJson)!;
+        foreach (var item in result.Tables.Where(t => t.Name == table))
+        {
+            item.Chosen = chosen;
+            item.ChosenByUser = chosen;
+        }
+        snapshot.SchemaJson = JsonSerializer.Serialize(result);
+        await db.SaveChangesAsync();
+    }
+}

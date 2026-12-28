@@ -1,0 +1,280 @@
+@page "/connect"
+@attribute [Authorize(Roles = "Admin")]
+@using System.Globalization
+@using AIDashboards.Db
+@inject ConnectionService Connections
+@inject NavigationManager Navigation
+
+<PageTitle>Databases</PageTitle>
+
+<PageHead Title="Databases">
+    <Lead>Connect one or several. The app only reads, and saves your details encrypted on this computer.</Lead>
+</PageHead>
+
+@if (_all.Count > 0)
+{
+    <section class="panel">
+        <h2>Connected</h2>
+        <table class="grid">
+            <thead><tr><th>Database</th><th>Type</th><th>Login</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var database in _all)
+                {
+                    var sample = database.DbType == "sqlite";
+                    <tr @key="database.Id">
+                        <td>@database.Name</td>
+                        <td>@(sample ? "Sample data" : DatabaseKinds.Get(database.DbType).Name)</td>
+                        <td>@(database.CanWrite ? "Can write" : "Read only")</td>
+                        <td>
+                            @if (_removing == database.Id)
+                            {
+                                <span>Its cards go from everyone's dashboard.</span>
+                                <button type="button" class="quiet-button danger" @onclick="() => RemoveAsync(database.Id)">Yes, remove</button>
+                                <button type="button" class="quiet-button" @onclick="() => _removing = null">Keep it</button>
+                            }
+                            else
+                            {
+                                @if (!sample)
+                                {
+                                    <button type="button" class="quiet-button" @onclick="() => OpenAsync(database.Id)">Tables and links</button>
+                                }
+                                <button type="button" class="quiet-button ml-3" @onclick="() => _removing = database.Id">Remove</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <p class="muted">
+            Each card reads one database, and your dashboard shows cards from all of them side by side.
+            A single card cannot join two databases.
+        </p>
+    </section>
+}
+
+<h2>@(_all.Any(c => c.DbType != "sqlite") ? "Add another database" : "Connect your database")</h2>
+
+<div class="split">
+    <div>
+        <section class="panel step">
+            <h2><span>1</span>Where is your database?</h2>
+            <div class="fields">
+                <MudSelect T="string" Value="_kind" ValueChanged="SetKind" Label="Database type" Variant="Variant.Outlined"
+                           Margin="Margin.Dense" Class="wide">
+                    @foreach (var kind in DatabaseKinds.All)
+                    {
+                        <MudSelectItem T="string" Value="@kind.Id">@kind.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudTextField @bind-Value="_server" Label="Server" HelperText="@Kind.ServerHelp" Variant="Variant.Outlined" Margin="Margin.Dense" Class="wide" />
+                <MudNumericField T="int?" @bind-Value="_port" Label="Port" HelperText="@($"Leave empty for {Kind.DefaultPort}")"
+                                 HideSpinButtons="true" Min="1" Max="65535" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_database" Label="Database" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_user" Label="User name" UserAttributes="@NoUserFill" HelperText="@Kind.UserHelp" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_password" Label="Password" UserAttributes="@NoPasswordFill" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <div class="wide">
+                    <MudCheckBox @bind-Value="_trust" Label="Trust the server certificate" Color="Color.Primary" />
+                    <div class="muted">Only for a server you know. It stops the app checking who it is talking to.</div>
+                </div>
+            </div>
+            <div class="actions">
+                <MudButton Variant="@(Tested ? Variant.Outlined : Variant.Filled)" Color="Color.Primary" DropShadow="false"
+                           OnClick="TestAsync" Disabled="_busy">
+                    @(_busy ? "Connecting…" : "Test connection")
+                </MudButton>
+            </div>
+            @if (Tested)
+            {
+                <p><strong>Connected.</strong> Not saved yet: finish step 2 below, then press Save.</p>
+            }
+            else if (_result is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mt-3">
+                    A detail above changed after the test, so test again.
+                    @if (User is not null)
+                    {
+                        <span>The user name box now says "@User". To use your Windows account, empty it.</span>
+                    }
+                </MudAlert>
+            }
+        </section>
+
+        @if (Tested)
+        {
+            <section class="panel step">
+                <h2><span>2</span>About your business</h2>
+                <MudSelect T="string" @bind-Value="_timeZone" Label="Business time zone" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    @foreach (var zone in TimeZoneInfo.GetSystemTimeZones())
+                    {
+                        <MudSelectItem T="string" Value="@zone.Id">@zone.DisplayName</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudSelect T="int" @bind-Value="_yearStart" Label="Financial year starts in" Variant="Variant.Outlined"
+                           Margin="Margin.Dense" Class="mt-3">
+                    @for (var month = 1; month <= 12; month++)
+                    {
+                        var value = month;
+                        <MudSelectItem T="int" Value="value">@CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(value)</MudSelectItem>
+                    }
+                </MudSelect>
+                @if (NeedsConsent)
+                {
+                    <MudCheckBox @bind-Value="_accept" Label="This login can change data. Continue anyway." Color="Color.Warning" />
+                }
+                @if (_all.Any(c => c.DbType == "sqlite"))
+                {
+                    <p class="muted">The sample business and its cards are removed when you save.</p>
+                }
+                <div class="actions">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync"
+                               Disabled="@(_busy || (NeedsConsent && !_accept))">
+                        Save and study the database
+                    </MudButton>
+                </div>
+            </section>
+        }
+    </div>
+
+    <div>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+        }
+        @if (Tested)
+        {
+            <p>Connected. Tables and views this login can see: <strong>@_tables</strong>.</p>
+            @if (_tables == 0)
+            {
+                <MudAlert Severity="Severity.Error" Class="mb-3">This login cannot see any tables. Check the database and the script below.</MudAlert>
+            }
+            @if (_result!.OnlyBuiltInRoleSchemas)
+            {
+                <MudAlert Severity="Severity.Info" Class="mb-3">
+                    This login cannot change your tables. Because it uses a built-in reader role, it can create
+                    new objects in the empty schema named after that role. The script below avoids this.
+                </MudAlert>
+            }
+            else if (_result.IsAdministrator)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-3">
+                    This login is a server administrator, so it can change or delete anything. Use a read-only login instead.
+                </MudAlert>
+            }
+            else if (_result.CanWrite)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-3">
+                    This login can do more than read. Use a read-only login instead.
+                    <ul>
+                        @foreach (var reason in _result.Reasons.Take(6))
+                        {
+                            <li>@reason</li>
+                        }
+                    </ul>
+                    @if (_result.Reasons.Count > 6)
+                    {
+                        <span>and more.</span>
+                    }
+                </MudAlert>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Success" Class="mb-3">This login can only read.</MudAlert>
+            }
+        }
+        <section class="panel">
+            <h2>Create a read-only login</h2>
+            <p>A database administrator runs this in @Kind.ScriptTool, after choosing a password.</p>
+            <pre class="script">@Kind.ReaderScript(_database ?? "")</pre>
+        </section>
+    </div>
+</div>
+
+@code {
+    // Stops the browser putting this app's own sign-in into the database login boxes.
+    private static readonly Dictionary<string, object> NoUserFill = new() { ["autocomplete"] = "off", ["name"] = "database-login" };
+    private static readonly Dictionary<string, object> NoPasswordFill = new() { ["autocomplete"] = "new-password" };
+
+    private string? _server, _database, _user, _password, _error;
+    private string _timeZone = TimeZoneInfo.Local.Id;
+    private string _kind = "sqlserver";
+    private int? _port;
+    private int _yearStart = 1;
+    private bool _trust, _busy, _accept;
+    private int _tables;
+    private WriteCheckResult? _result;
+    private ServerSettings? _tested;
+    private List<ConnectionInfo> _all = [];
+    private int? _removing;
+
+    protected override async Task OnInitializedAsync() => _all = await Connections.ListAsync();
+
+    private async Task OpenAsync(int id)
+    {
+        await Connections.SelectAsync(id);
+        Navigation.NavigateTo("/analyse");
+    }
+
+    private async Task RemoveAsync(int id)
+    {
+        await Connections.RemoveAsync(id);
+        _removing = null;
+        _all = await Connections.ListAsync();
+    }
+
+    private DatabaseKind Kind => DatabaseKinds.Get(_kind);
+
+    // An empty box and an untouched one mean the same. Without a user name there is no password to send.
+    private string? User => string.IsNullOrWhiteSpace(_user) ? null : _user.Trim();
+    private ServerSettings Typed => new(_server?.Trim() ?? "", _database?.Trim() ?? "", User,
+        User is null || string.IsNullOrEmpty(_password) ? null : _password, _trust, _port);
+
+    private void SetKind(string kind)
+    {
+        _kind = kind;
+        // The old result was for another kind of server.
+        _result = null;
+        _error = null;
+    }
+
+    // Changing any field after the test means testing again.
+    private bool Tested => _result is not null && _tested == Typed;
+
+    private bool NeedsConsent => _result is { CanWrite: true, OnlyBuiltInRoleSchemas: false };
+
+    private async Task TestAsync()
+    {
+        _error = null;
+        _result = null;
+        _accept = false;
+        var settings = Typed;
+        if (settings.Server.Length == 0 || settings.Database.Length == 0)
+        {
+            _error = "Enter the server and the database.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var provider = Kind.Open(settings, "");
+            _tables = (await provider.ReadCatalogAsync()).Tables.Count;
+            _result = await provider.CheckWriteAsync();
+            _tested = settings;
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!Tested) return;
+        await Connections.SaveAsync(_kind, _tested!, _result!.CanWrite, _timeZone, _yearStart);
+        Navigation.NavigateTo("/analyse");
+    }
+}

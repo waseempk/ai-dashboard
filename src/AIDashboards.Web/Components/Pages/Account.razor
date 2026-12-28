@@ -1,0 +1,40 @@
+@page "/account"
+@attribute [Authorize]
+@inject AccountService Accounts
+@inject ICurrentUser Current
+@inject NavigationManager Navigation
+
+<PageTitle>Your account</PageTitle>
+
+<PageHead Title="Your account">
+    <Lead>Changing your password signs you out everywhere.</Lead>
+</PageHead>
+
+<section class="panel narrow">
+    <h2>Change your password</h2>
+    @if (_message is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-3" Dense="true">@_message</MudAlert>
+    }
+    <MudTextField @bind-Value="_old" Label="Current password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+    <MudTextField @bind-Value="_new" Label="New password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  autocomplete="new-password" HelperText="@($"At least {AccountService.MinimumLength} characters")" />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Class="mt-3" OnClick="SaveAsync">Change password</MudButton>
+</section>
+
+@code {
+    private string? _old, _new, _message;
+
+    private async Task SaveAsync()
+    {
+        var me = await Current.GetAsync();
+        if (!await Accounts.IsPasswordAsync(me.Id, _old ?? ""))
+        {
+            _message = "The current password is not right.";
+            return;
+        }
+        _message = await Accounts.SetPasswordAsync(me, me.Id, _new ?? "");
+        // The old sign-in no longer counts, so the next page asks for the new password.
+        if (_message is null) Navigation.NavigateTo("/", forceLoad: true);
+    }
+}

@@ -1,0 +1,119 @@
+@page "/users"
+@attribute [Authorize(Roles = "Admin")]
+@inject AccountService Accounts
+@inject ICurrentUser Current
+
+<PageTitle>Users</PageTitle>
+
+<PageHead Title="Users">
+    <Lead>Everyone signs in with their own name and password, and arranges their own dashboard.</Lead>
+</PageHead>
+
+@if (_message is not null)
+{
+    <MudAlert Severity="_severity" Class="mb-3" Dense="true">@_message</MudAlert>
+}
+
+<section class="panel">
+    <table class="grid">
+        <thead><tr><th>Name</th><th>User name</th><th>Can</th><th>Signs in</th><th>New password</th></tr></thead>
+        <tbody>
+            @foreach (var user in _users)
+            {
+                var self = user.Id == _me?.Id;
+                <tr @key="user.Id">
+                    <td>@user.DisplayName</td>
+                    <td>@user.UserName</td>
+                    <td>
+                        <select aria-label="@($"Role of {user.UserName}")" disabled="@self"
+                                @onchange="e => ChangeAsync(user, Enum.Parse<UserRole>(e.Value!.ToString()!), user.Active)">
+                            @foreach (var (role, text) in Roles)
+                            {
+                                <option value="@role" selected="@(user.Role == role)">@text</option>
+                            }
+                        </select>
+                    </td>
+                    <td>
+                        <label>
+                            <input type="checkbox" checked="@user.Active" disabled="@self"
+                                   @onchange="e => ChangeAsync(user, user.Role, e.Value is true)" />
+                            @(user.Active ? "Yes" : "No")
+                        </label>
+                    </td>
+                    <td>
+                        @if (!self)
+                        {
+                            <input type="password" autocomplete="new-password" aria-label="@($"New password for {user.UserName}")"
+                                   @onchange="e => _reset[user.Id] = e.Value?.ToString() ?? string.Empty" />
+                            <button type="button" class="quiet-button" @onclick="() => ResetAsync(user)">Set</button>
+                        }
+                        else
+                        {
+                            <a href="/account">Change yours</a>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+<section class="panel narrow">
+    <h2>Add a person</h2>
+    <div class="fields">
+        <MudTextField @bind-Value="_name" Label="Full name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <MudTextField @bind-Value="_userName" Label="User name" Variant="Variant.Outlined" Margin="Margin.Dense" autocomplete="off" />
+        <MudTextField @bind-Value="_password" Label="First password" InputType="InputType.Password" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" autocomplete="new-password"
+                      HelperText="@($"At least {AccountService.MinimumLength} characters")" />
+        <MudSelect T="UserRole" @bind-Value="_role" Label="Can" Variant="Variant.Outlined" Margin="Margin.Dense">
+            @foreach (var (role, text) in Roles)
+            {
+                <MudSelectItem T="UserRole" Value="role">@text</MudSelectItem>
+            }
+        </MudSelect>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Class="mt-3" OnClick="AddAsync">Add person</MudButton>
+</section>
+
+@code {
+    private static readonly (UserRole, string)[] Roles =
+    [
+        (UserRole.Viewer, "See shared cards"),
+        (UserRole.Editor, "Make and share cards"),
+        (UserRole.Admin, "Manage everything"),
+    ];
+
+    private List<UserInfo> _users = [];
+    private Me? _me;
+    private readonly Dictionary<int, string> _reset = [];
+    private string? _name, _userName, _password, _message;
+    private UserRole _role = UserRole.Viewer;
+    private Severity _severity;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Current.GetAsync();
+        _users = await Accounts.ListAsync();
+    }
+
+    private async Task ShowAsync(string? problem, string done)
+    {
+        (_message, _severity) = problem is null ? (done, Severity.Success) : (problem, Severity.Error);
+        _users = await Accounts.ListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        var problem = await Accounts.AddAsync(await Current.GetAsync(), _userName ?? "", _name ?? "", _password ?? "", _role);
+        if (problem is null) (_name, _userName, _password) = (null, null, null);
+        await ShowAsync(problem, "Added. Give them the user name and first password.");
+    }
+
+    private async Task ChangeAsync(UserInfo user, UserRole role, bool active) =>
+        await ShowAsync(await Accounts.ChangeAsync(await Current.GetAsync(), user.Id, role, active), $"Saved for {user.UserName}.");
+
+    private async Task ResetAsync(UserInfo user) =>
+        await ShowAsync(await Accounts.SetPasswordAsync(await Current.GetAsync(), user.Id, _reset.GetValueOrDefault(user.Id, "")),
+            $"Password set for {user.UserName}.");
+}

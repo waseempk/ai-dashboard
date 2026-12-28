@@ -1,0 +1,275 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AIDashboards.Core;
+using AIDashboards.Data;
+using AIDashboards.Db;
+using AIDashboards.Db.SqlServer;
+using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Xunit.Abstractions;
+
+namespace AIDashboards.UnitTests;
+
+internal static class Make
+{
+    public static ColumnDetail Id(string name = "Id") => new(name, "int", ColumnKind.Number, 4, true);
+    public static ColumnDetail Int(string name) => new(name, "int", ColumnKind.Number, 4);
+    public static ColumnDetail Text(string name, int length = 20) => new(name, "varchar", ColumnKind.Text, length);
+    public static ColumnDetail Day(string name) => new(name, "date", ColumnKind.Date, 3);
+
+    public static TableDetail Table(string name, long? rows = 100, params ColumnDetail[] columns) =>
+        new(name, "dbo", name, columns.Length > 0 ? columns : [Id()], rows);
+}
+
+public sealed class TableRankerTests
+{
+    [Theory]
+    [InlineData("Invoices_bak", true)]
+    [InlineData("Orders_old", true)]
+    [InlineData("Orders_20240131", true)]
+    [InlineData("tmp_import", true)]
+    [InlineData("ErrorLog", true)]
+    [InlineData("audit_trail", true)]
+    [InlineData("Catalog", false)]
+    [InlineData("Logistics", false)]
+    [InlineData("OrderHistory", false)]
+    [InlineData("Threshold", false)]
+    public void Leaves_out_copies_logs_and_temporary_tables(string name, bool leftOut) =>
+        Assert.Equal(leftOut, TableRanker.WhyLeftOut(Make.Table(name)) is not null);
+
+    [Fact]
+    public void Leaves_out_empty_tables() => Assert.Equal("Empty", TableRanker.WhyLeftOut(Make.Table("Invoices", 0)));
+}
+
+public sealed class LinkFinderTests
+{
+    private static List<string> Find(params TableDetail[] tables) => LinkFinder.Candidates(tables, tables, [])
+        .Select(c => $"{c.From.Name}.{c.Column}>{c.To.Name}.{c.Key}").ToList();
+
+    [Theory]
+    [InlineData("CustomerId", "Customers")]
+    [InlineData("customer_id", "tbl_Customers")]
+    [InlineData("cust_id", "Customers")]
+    [InlineData("CategoryId", "Categories")]
+    public void Matches_a_column_to_a_table_by_name(string column, string table) =>
+        Assert.Equal([$"Sales.{column}>{table}.Id"],
+            Find(Make.Table("Sales", 10, Make.Id("SaleNo"), Make.Int(column)), Make.Table(table)));
+
+    [Fact]
+    public void Matches_a_key_with_the_same_name() =>
+        Assert.Equal(["Lines.InvoiceRef>Headers.InvoiceRef"],
+            Find(Make.Table("Lines", 10, Make.Id(), Make.Int("InvoiceRef")), Make.Table("Headers", 10, Make.Id("InvoiceRef"))));
+
+    [Fact]
+    public void Does_not_guess_between_two_tables() => Assert.Empty(Find(
+        Make.Table("Sales", 10, Make.Id(), Make.Int("cust_id")), Make.Table("Customers"), Make.Table("CustomerGroups")));
+
+    [Fact]
+    public void Does_not_link_text_to_a_number_key() => Assert.Empty(Find(
+        Make.Table("Sales", 10, Make.Id(), Make.Text("CustomerId")), Make.Table("Customers")));
+}
+
+public sealed class AnalyserLimitTests
+{
+    /// <summary>Answers the catalog at once, then takes too long over every query.</summary>
+    private sealed class SlowProvider : IAnalysisProvider
+    {
+        public ISqlDialect Dialect { get; } = new SqlServerDialect();
+        public Task<SchemaCatalog> ReadCatalogAsync(CancellationToken cancel = default) => Task.FromResult(new SchemaCatalog([]));
+        public Task<DatabaseStructure> ReadStructureAsync(CancellationToken cancel = default) => Task.FromResult(
+            new DatabaseStructure([Make.Table("Orders", 10, Make.Id(), Make.Day("OrderDate"))], []));
+
+        public async Task<RawRows> ExecuteAsync(GuardedQuery query, TimeSpan timeout, CancellationToken cancel = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancel);
+            throw new InvalidOperationException("Should have been cancelled.");
+        }
+    }
+
+    [Fact]
+    public async Task The_time_limit_gives_a_partial_result()
+    {
+        var result = await new SchemaAnalyser(new SlowProvider()) { TotalLimit = TimeSpan.FromMilliseconds(200) }.RunAsync();
+        Assert.True(result.Partial);
+        Assert.Single(result.Tables);
+    }
+
+    [Fact]
+    public async Task Cancelling_gives_nothing()
+    {
+        using var cancel = new CancellationTokenSource(200);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new SchemaAnalyser(new SlowProvider()).RunAsync(cancel: cancel.Token));
+    }
+}
+
+public sealed class LargeDatabaseTests(ITestOutputHelper output)
+{
+    internal const string Business = """
+        CREATE TABLE Customers (Id int IDENTITY PRIMARY KEY, Name nvarchar(100), CreatedDate date);
+        CREATE TABLE Products (Id int IDENTITY PRIMARY KEY, Name nvarchar(100), UnitCode varchar(5));
+        CREATE TABLE Invoices (Id int IDENTITY PRIMARY KEY, CustomerId int, InvoiceDate date, StatusId tinyint, Total decimal(12,2));
+        CREATE TABLE Payments (Id int IDENTITY PRIMARY KEY, InvoiceId int REFERENCES Invoices(Id), Amount decimal(12,2), PaidDate date);
+        CREATE TABLE Orders (Id int IDENTITY PRIMARY KEY, cust_id int, OrderDate datetime2, Status varchar(10));
+        CREATE TABLE OrderLines (Id int IDENTITY PRIMARY KEY, OrderId int, ProductId int, Qty int);
+        CREATE TABLE Shipments (Id int IDENTITY PRIMARY KEY, OrderId int, ShippedDate date);
+        CREATE TABLE Invoices_bak (Id int PRIMARY KEY, CustomerId int);
+        CREATE TABLE ErrorLog (Id int IDENTITY PRIMARY KEY, At datetime2);
+        CREATE TABLE Refunds (Id int PRIMARY KEY, InvoiceId int);
+
+        WITH n AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects)
+        SELECT i INTO #n FROM n;
+        INSERT INTO Customers (Name, CreatedDate) SELECT CONCAT('Customer ', i), DATEADD(day, -i, '2026-06-15') FROM #n WHERE i <= 40;
+        INSERT INTO Products (Name, UnitCode) SELECT CONCAT('Product ', i), IIF(i % 2 = 0, 'EA', 'BOX') FROM #n WHERE i <= 30;
+        INSERT INTO Invoices (CustomerId, InvoiceDate, StatusId, Total) SELECT i % 40 + 1, DATEADD(day, -i, '2026-06-15'), i % 4, i * 10 FROM #n;
+        INSERT INTO Payments (InvoiceId, Amount, PaidDate) SELECT i, 5, '2026-06-01' FROM #n;
+        INSERT INTO Orders (cust_id, OrderDate, Status) SELECT i % 40 + 1, DATEADD(day, -i, '2026-06-15'), CHOOSE(i % 3 + 1, 'NEW', 'DONE', 'CANCELLED') FROM #n;
+        INSERT INTO OrderLines (OrderId, ProductId, Qty) SELECT i, i % 30 + 1, i FROM #n;
+        -- These order numbers do not exist, so no link may be claimed.
+        INSERT INTO Shipments (OrderId, ShippedDate) SELECT i + 100000, '2026-06-01' FROM #n;
+        INSERT INTO Invoices_bak SELECT Id, CustomerId FROM Invoices;
+        INSERT INTO ErrorLog (At) SELECT SYSDATETIME() FROM #n;
+        """;
+
+    [SqlServerFact]
+    public async Task A_500_table_database_is_studied_within_the_limits()
+    {
+        using var db = new SqlServerDatabase(withSample: false);
+        db.Sql(Business);
+        var filler = new StringBuilder();
+        for (var i = 1; i <= 490; i++)
+        {
+            filler.Append($"CREATE TABLE tbl_{i:000} (Id int IDENTITY PRIMARY KEY, SomeDate date, Code tinyint);");
+            filler.Append($"INSERT INTO tbl_{i:000} (SomeDate, Code) VALUES ('2020-01-01', 1), ('2020-01-02', 1), ('2020-01-03', 1);");
+        }
+        db.Sql(filler.ToString());
+
+        var login = $"aidash_test_{Guid.NewGuid():N}";
+        var password = "T1!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "a";
+        var script = SqlServerAccess.ReaderScript(db.Name, login).Replace(SqlServerAccess.PasswordPlaceholder, password);
+        try
+        {
+            foreach (var batch in script.ReplaceLineEndings("\n").Split("\nGO\n")) db.Sql(batch, database: "master");
+            var provider = new SqlServerProvider(db.Settings(login, password));
+
+            var timer = Stopwatch.StartNew();
+            var check = await SqlServerAccess.CheckAsync(provider);
+            output.WriteLine($"Write check: {timer.ElapsedMilliseconds} ms");
+            Assert.Empty(check.Reasons);
+
+            timer.Restart();
+            var result = await new SchemaAnalyser(provider).RunAsync();
+            output.WriteLine($"Analysis: {timer.ElapsedMilliseconds} ms");
+
+            Assert.False(result.Partial);
+            Assert.True(timer.Elapsed < TimeSpan.FromMinutes(1));
+            Assert.Equal(500, result.Tables.Count);
+            Assert.Equal(TableRanker.MaximumChosen, result.Tables.Count(t => t.Chosen));
+            AnalysedTable Table(string name) => result.Tables.Single(t => t.Name == name);
+            foreach (var name in new[] { "Customers", "Products", "Invoices", "Payments", "Orders", "OrderLines", "Shipments" })
+                Assert.True(Table(name).Chosen, name);
+            Assert.Equal("Looks like a backup or copy", Table("Invoices_bak").LeftOut);
+            Assert.Equal("Looks like a log", Table("ErrorLog").LeftOut);
+            Assert.Equal("Empty", Table("Refunds").LeftOut);
+            Assert.DoesNotContain(result.Tables, t => t.Problem is not null);
+
+            Assert.Equal(new DateOnly(2026, 6, 14), Table("Invoices").Newest);
+            Assert.Equal(["StatusId"], Table("Invoices").StatusColumns);
+            Assert.Equal(["Status"], Table("Orders").StatusColumns);
+
+            var links = result.Links.Select(l => $"{l.FromTable}.{l.FromColumn}>{l.ToTable}{(l.Inferred ? "?" : "")}").Order().ToList();
+            Assert.Equal(
+                new[]
+                {
+                    "Invoices.CustomerId>Customers?", "OrderLines.OrderId>Orders?", "OrderLines.ProductId>Products?",
+                    "Orders.cust_id>Customers?", "Payments.InvoiceId>Invoices",
+                }.Order(),
+                links);
+
+            // The saved result must hold no values from the data.
+            var saved = JsonSerializer.Serialize(result);
+            Assert.DoesNotContain("CANCELLED", saved);
+            Assert.DoesNotContain("Customer 1", saved);
+
+            var again = await new SchemaAnalyser(provider).RunAsync(
+                new TableChoices(new HashSet<string> { "Invoices_bak" }, new HashSet<string> { "Products" }));
+            Assert.True(again.Tables.Single(t => t.Name == "Invoices_bak").Chosen);
+            Assert.False(again.Tables.Single(t => t.Name == "Products").Chosen);
+            Assert.Equal(result.Fingerprint, again.Fingerprint);
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            db.Sql($"IF USER_ID('{login}') IS NOT NULL DROP USER [{login}]");
+            db.Sql($"IF SUSER_ID('{login}') IS NOT NULL DROP LOGIN [{login}]", database: "master");
+        }
+    }
+}
+
+public sealed class AppDatabaseUpgradeTests
+{
+    private static AppDbContext Open(string file) =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+
+    [Fact]
+    public async Task A_new_database_is_created()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"aid-app-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var db = Open(file);
+            await AppDatabase.UpgradeAsync(db);
+            await AppDatabase.UpgradeAsync(db);
+            Assert.Empty(await db.Snapshots.ToListAsync());
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task A_database_from_before_migrations_keeps_its_data()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"aid-app-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var old = Open(file))
+            {
+                // The first release made these tables with no migration history.
+                await old.GetService<IMigrator>().MigrateAsync("InitialCreate");
+                await old.Database.ExecuteSqlRawAsync("DROP TABLE __EFMigrationsHistory");
+                await old.Database.ExecuteSqlRawAsync("INSERT INTO Users (Id, PasswordHash) VALUES (1, 'kept')");
+                await old.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO Connections (Id, Name, DbType, ProtectedSettings, FinancialYearStartMonth) VALUES (1, 'Sample', 'sqlite', 'x', 1)");
+            }
+
+            await using var db = Open(file);
+            await AppDatabase.UpgradeAsync(db);
+
+            Assert.Equal("kept", (await db.Users.SingleAsync()).PasswordHash);
+            var connection = await db.Connections.SingleAsync();
+            Assert.Equal("", connection.TimeZone);
+            Assert.False(connection.CanWrite);
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+
+            // The old database was copied before it was changed.
+            var copy = Assert.Single(Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + ".before-upgrade-*"));
+            await using (var before = Open(copy))
+                Assert.Equal("kept", (await before.Database.SqlQuery<string>($"SELECT PasswordHash AS Value FROM Users").ToListAsync()).Single());
+            await AppDatabase.UpgradeAsync(db);
+            Assert.Single(Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + ".before-upgrade-*"));
+            File.Delete(copy);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+}

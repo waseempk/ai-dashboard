@@ -1,0 +1,42 @@
+@inject DashboardService Dashboard
+@inject ReviewService Reviews
+@inject NavigationManager Navigation
+
+<span class="card-actions">
+    @if (_removing)
+    {
+        <span>@(Mine ? "Remove this card for everyone who has it?" : "Take this card off your dashboard?")</span>
+        <button type="button" class="quiet-button danger" @onclick="RemoveAsync">Yes, remove</button>
+        <button type="button" class="quiet-button" @onclick="() => _removing = false">Keep it</button>
+    }
+    else
+    {
+        @if (CanEdit)
+        {
+            <button type="button" class="quiet-button" @onclick="EditAsync">Edit</button>
+        }
+        <button type="button" class="quiet-button" @onclick="() => _removing = true">Remove</button>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public int Id { get; set; }
+    /// <summary>Sample cards were not made by the AI, so there is nothing to reopen.</summary>
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public bool Mine { get; set; } = true;
+    [Parameter] public EventCallback Removed { get; set; }
+    private bool _removing;
+
+    private async Task EditAsync()
+    {
+        await Reviews.ReopenAsync(Id);
+        Navigation.NavigateTo($"/confirm?card={Id}&edit=true");
+    }
+
+    private async Task RemoveAsync()
+    {
+        await Dashboard.RemoveAsync(Id);
+        _removing = false;
+        await Removed.InvokeAsync();
+    }
+}

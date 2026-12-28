@@ -1,0 +1,128 @@
+@using System.Text.Json
+@using AIDashboards.Core
+
+@* The tables and columns behind a card, as tables rather than the saved text. *@
+<div class="details-tables">
+    <h3>Tables used</h3>
+    <table class="grid">
+        <thead><tr><th>Table</th><th>Used for</th><th>Joined by</th></tr></thead>
+        <tbody>
+            <tr><td>@Definition.Source</td><td>One row for each item</td><td></td></tr>
+            @foreach (var lookup in Definition.Lookups)
+            {
+                <tr><td>@lookup.Table</td><td>Extra details</td><td>@Place(lookup.On[0]).Table.@Place(lookup.On[0]).Column = @lookup.Table.@lookup.On[1]</td></tr>
+            }
+            @foreach (var related in Definition.Related)
+            {
+                <tr><td>@related.Table</td><td>Adds up @related.Sum</td><td>@related.Table.@related.On[1] = @Definition.Source.@related.On[0]</td></tr>
+            }
+        </tbody>
+    </table>
+
+    <h3>Conditions</h3>
+    <table class="grid">
+        <thead><tr><th>Table</th><th>Column</th><th>Rule</th><th>Value</th></tr></thead>
+        <tbody>
+            @foreach (var (filter, either, table) in Rows())
+            {
+                var (from, column) = table is null ? Place(filter.Field!) : (table, filter.Field!);
+                <tr>
+                    <td>@from</td>
+                    <td>@column</td>
+                    <td>@(either ? "or: " : "")@Rule(filter)</td>
+                    <td>@Value(filter.Value)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (Definition.Computed.Count > 0 || Definition.Measures.Count > 0)
+    {
+        <h3>Calculations</h3>
+        <table class="grid">
+            <thead><tr><th>Name</th><th>How it is worked out</th></tr></thead>
+            <tbody>
+                @foreach (var computed in Definition.Computed)
+                {
+                    <tr><td>@computed.Name</td><td>@string.Join(" ", computed.Expr)</td></tr>
+                }
+                @foreach (var measure in Definition.Measures)
+                {
+                    <tr><td>@measure.Name</td><td>@Total(measure)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <h3>Columns shown in the list</h3>
+    <ul class="chips">
+        @foreach (var name in Definition.Detail)
+        {
+            <li>@Place(name).Table.@Place(name).Column</li>
+        }
+    </ul>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CardDefinition Definition { get; set; } = null!;
+
+    // Conditions of the card itself, then those on the totals taken from other tables.
+    private IEnumerable<(Filter Filter, bool Either, string? Table)> Rows()
+    {
+        foreach (var filter in Definition.Filters)
+            if (filter.Any is null) yield return (filter, false, null);
+            else
+                foreach (var (inner, index) in filter.Any.Select((f, i) => (f, i)))
+                    yield return (inner, index > 0, null);
+        foreach (var related in Definition.Related)
+            foreach (var filter in related.Filters)
+                yield return (filter, false, related.Table);
+    }
+
+    private (string Table, string Column) Place(string field)
+    {
+        if (Definition.Computed.Any(c => c.Name == field) || Definition.Related.Any(r => r.Name == field))
+            return ("Calculated", field);
+        var dot = field.IndexOf('.');
+        if (dot < 0) return (Definition.Source, field);
+        var lookup = Definition.Lookups.FirstOrDefault(l => l.Name == field[..dot]);
+        return (lookup?.Table ?? field[..dot], field[(dot + 1)..]);
+    }
+
+    private static string Rule(Filter filter) => filter.Op switch
+    {
+        "=" => "is", "!=" => "is not", "in" => "is one of", "notIn" => "is none of",
+        "<" => "is less than", "<=" => "is at most", ">" => "is more than", ">=" => "is at least",
+        "isNull" => "is empty", "notNull" => "is filled in", _ => filter.Op ?? "",
+    };
+
+    private static string Value(JsonElement? value)
+    {
+        if (value is not { } v) return "";
+        if (DateToken.TryRead(v) is { } date)
+        {
+            var text = date.Date switch { "today" => "Today", "startOfMonth" => "Start of this month", _ => "Start of the financial year" };
+            if (date.OffsetMonths != 0) text += $", {date.OffsetMonths:+0;-0} months";
+            if (date.OffsetDays != 0) text += $", {date.OffsetDays:+0;-0} days";
+            return text;
+        }
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => "Yes",
+            JsonValueKind.False => "No",
+            JsonValueKind.Array => string.Join(", ", v.EnumerateArray().Select(x => x.ToString())),
+            JsonValueKind.Object when v.TryGetProperty("field", out var other) => $"column {other.GetString()}",
+            _ => v.ToString(),
+        };
+    }
+
+    private static string Total(Measure measure) => measure.Fn switch
+    {
+        "count" => "Number of rows",
+        "countDistinct" => $"Number of different {measure.Of}",
+        "sum" => $"Total of {measure.Of}",
+        "avg" => $"Average of {measure.Of}",
+        "min" => $"Smallest {measure.Of}",
+        _ => $"Largest {measure.Of}",
+    };
+}

@@ -1,0 +1,92 @@
+@page "/help"
+@attribute [Authorize]
+
+<PageTitle>Help</PageTitle>
+
+<PageHead Title="Help" />
+
+<section class="panel narrow help">
+    <h2>Connect your database</h2>
+    <p>
+        You need the server's name, the database's name, and a login that can only read. If someone looks after your
+        database, ask them to run the script shown on the <MudLink Href="/connect">Database</MudLink> page and give you
+        the user name and password.
+    </p>
+    <p>
+        Supported: SQL Server, PostgreSQL 15 and later, MySQL 8.4 and MariaDB 11.4. Other versions may work but have
+        not been tested.
+    </p>
+
+    <h2>Get card suggestions</h2>
+    <p>
+        Press <b>Suggest cards</b>. The app works through four steps with you: what kind of system your database is,
+        what your business keeps track of, how those connect, and what you want to see. Correct each one before going on.
+    </p>
+    <p>
+        Suggestions come from Claude (Anthropic) or OpenAI, whichever you choose under
+        <MudLink Href="/ai">AI settings</MudLink>. It needs your own API key, and the provider charges you for each request. Before anything is sent you can read
+        exactly what it is: table names, column names, types and links, and no rows. If you allow it, the names of your
+        statuses (such as Paid or Cancelled) are sent too, so the AI can decide what counts as unpaid or waiting
+        and you only approve it.
+    </p>
+    <p>
+        Read each card before you press <b>Correct</b>. Compare its number with what you already know. If it looks
+        wrong, press <b>Fix</b> or <b>Remove</b>.
+    </p>
+
+    <h2>Trends</h2>
+    <p>
+        Two AI analysts propose cards, one for what needs attention and one for trends such as sales by month, and an
+        AI reviewer checks them. That is three requests. A monthly chart says whether the last whole month went up or down.
+    </p>
+
+    <h2>More than one database</h2>
+    <p>
+        Add each one under <MudLink Href="/connect">Databases</MudLink>. Choose which one you are working with when you
+        add cards. The dashboard shows cards from all of them together. A single card cannot join two databases.
+    </p>
+
+    <h2>People and sharing</h2>
+    <p>
+        An administrator adds people under <b>Users</b>. "See shared cards" can only look, "Make and share cards" can
+        also use the AI, and "Manage everything" also controls databases, the AI key and users. Press <b>Share</b> to
+        choose who sees your cards. They see the same numbers and rows, read through the app's database login.
+    </p>
+    <p>
+        To let other computers reach the app, a technical person sets <code>Urls</code> to an <b>https</b> address with
+        a certificate, and adds the server's name to <code>AllowedHosts</code>. Out of the box only this computer can
+        open it. Do not use plain http across a network: passwords could be read.
+    </p>
+
+    <h2>Arrange the dashboard</h2>
+    <p>Press <b>Arrange</b> on the dashboard to drag cards into order and group them under section names.</p>
+
+    <h2>Change a card</h2>
+    <p>
+        Press <b>Edit</b> on a card to change its statuses, date or conditions, or to tell the AI what is wrong.
+        <b>Cancel edit</b> puts it back as it was. The date buttons on the dashboard show cards for a period.
+    </p>
+
+    <h2>Keep cards up to date</h2>
+    <p>
+        Press <b>Refresh</b>, or choose how often on the dashboard. Refreshing uses no AI and costs nothing. The app
+        must be running for timed refresh; the installed app runs whenever the computer is on.
+    </p>
+
+    <h2>When something is wrong</h2>
+    <p><b>"Needs fix"</b>: a table or column the card uses has changed. Remove the card, or make it again.</p>
+    <p><b>"Check this card"</b>: a new status code appeared. Say what it means.</p>
+    <p><b>"Not updated"</b>: the database could not be reached or was too slow. The last value is shown with its time.</p>
+    <p>
+        <b>Forgot your password</b>: an administrator sets a new one under Users. If the only administrator forgets
+        theirs, there is no reset: a technical person can remove the app's data folder, which also removes the
+        saved connections and cards.
+    </p>
+
+    <h2>Your data</h2>
+    <p>
+        The app only reads your database. Its own data (your password, the encrypted connection details and key, the
+        cards and their totals) is kept on this computer, in <code>C:\ProgramData\AIDashboards</code> when installed.
+        A copy is made there before an upgrade changes it. Uninstalling keeps this folder.
+    </p>
+</section>

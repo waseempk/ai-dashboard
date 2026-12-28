@@ -1,0 +1,19 @@
+@* The only place that knows which chart library is used. *@
+@using MudBlazor.Charts
+<MudChart T="double" ChartType="@(IsBar ? ChartType.Bar : ChartType.Line)" ChartSeries="_series"
+          ChartLabels="Labels" ChartOptions="Options" Width="100%" Height="260px" />
+
+@code {
+    [Parameter, EditorRequired] public bool IsBar { get; set; }
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public string[] Labels { get; set; } = [];
+    [Parameter, EditorRequired] public double[] Values { get; set; } = [];
+    private List<ChartSeries<double>> _series = [];
+
+    // A line that does not start at zero makes small changes look dramatic.
+    private IChartOptions Options => IsBar
+        ? new BarChartOptions { ShowLegend = false, ChartPalette = ["#14665C"] }
+        : new LineChartOptions { ShowLegend = false, YAxisRequireZeroPoint = true, ChartPalette = ["#14665C"] };
+
+    protected override void OnParametersSet() => _series = [new ChartSeries<double> { Name = Name, Data = Values }];
+}

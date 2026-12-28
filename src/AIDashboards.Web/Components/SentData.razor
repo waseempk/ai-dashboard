@@ -1,0 +1,116 @@
+@using System.Text.Json
+
+@* What left the computer about the database, as tables. The app's own instructions to the AI are not shown. *@
+<div class="details-tables">
+    @if (_owner.Length > 0)
+    {
+        <p><strong>Your words:</strong> @_owner</p>
+    }
+    @if (_business.Length > 0)
+    {
+        <p><strong>About your business:</strong> @_business</p>
+    }
+    @if (_tables.Count == 0)
+    {
+        <p class="muted">No table details were in this request.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Table</th><th>Column names sent</th><th>Status names sent</th></tr></thead>
+            <tbody>
+                @foreach (var table in _tables)
+                {
+                    <tr>
+                        <td>@table.Name</td>
+                        <td>@string.Join(", ", table.Columns)</td>
+                        <td>
+                            @foreach (var line in table.Values)
+                            {
+                                <div>@line</div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    /// <summary>The message as sent: task lines followed by the database description in tags.</summary>
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+
+    private sealed record Sent(string Name, List<string> Columns, List<string> Values);
+    private List<Sent> _tables = [];
+    private string _owner = "", _business = "";
+
+    protected override void OnParametersSet() =>
+        (_tables, _owner, _business) = (Tables(Message), Line(Message, "Owner's request (may be empty):"), Business(Message));
+
+    private static string Line(string message, string start)
+    {
+        var line = message.Split('\n').FirstOrDefault(l => l.StartsWith(start, StringComparison.Ordinal));
+        return line is null ? "" : line[start.Length..].Trim();
+    }
+
+    // The confirmed business, as a sentence rather than the JSON it travels in.
+    private static string Business(string message)
+    {
+        var text = Line(message, "Business context (may be empty):");
+        if (text.Length == 0) return "";
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            return string.Join(". ", json.RootElement.EnumerateObject().Select(p =>
+                p.Value.ValueKind == JsonValueKind.Array
+                    ? string.Join(", ", p.Value.EnumerateArray().Select(v => v.GetString()?.TrimEnd('.')))
+                    : p.Value.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)));
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            return "";
+        }
+    }
+
+    private static List<Sent> Tables(string message)
+    {
+        foreach (var tag in new[] { "database_schema", "database_tables" })
+        {
+            var open = message.IndexOf($"<{tag}>", StringComparison.Ordinal);
+            var close = message.IndexOf($"</{tag}>", StringComparison.Ordinal);
+            if (open < 0 || close < open) continue;
+            try
+            {
+                using var json = JsonDocument.Parse(message[(open + tag.Length + 2)..close]);
+                return json.RootElement.GetProperty("tables").EnumerateArray().Select(Read).ToList();
+            }
+            catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                return [];
+            }
+        }
+        return [];
+
+        static Sent Read(JsonElement table)
+        {
+            var columns = new List<string>();
+            var values = new List<string>();
+            foreach (var column in table.GetProperty("columns").EnumerateArray())
+            {
+                // The table picker sends names only; a full request sends an object per column.
+                if (column.ValueKind == JsonValueKind.String)
+                {
+                    columns.Add(column.GetString()!);
+                    continue;
+                }
+                var name = column.GetProperty("name").GetString()!;
+                columns.Add(name);
+                if (column.TryGetProperty("values", out var held))
+                    values.Add($"{name}: " + string.Join(", ", held.EnumerateArray().Select(v =>
+                        (v.TryGetProperty("means", out var means) ? means : v.GetProperty("value")).GetString())));
+            }
+            return new Sent(table.GetProperty("name").GetString()!, columns, values);
+        }
+    }
+}

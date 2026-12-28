@@ -1,0 +1,55 @@
+@page "/setup"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject AccountService Accounts
+@inject NavigationManager Navigation
+
+<PageTitle>Choose a password</PageTitle>
+
+<div class="auth">
+    <h1>Choose a password</h1>
+    <p>This first account is the administrator. It can add more people later.</p>
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+    <form method="post" @formname="setup" @onsubmit="SubmitAsync">
+        <AntiforgeryToken />
+        <label for="user">User name</label>
+        <input id="user" name="UserName" value="@UserName" autocomplete="username" />
+        <label for="password">Password (at least @AccountService.MinimumLength characters)</label>
+        <input id="password" name="Password" type="password" autocomplete="new-password" />
+        <label for="repeat">Type it again</label>
+        <input id="repeat" name="Repeat" type="password" autocomplete="new-password" />
+        <button type="submit">Save and continue</button>
+    </form>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm] private string? Password { get; set; }
+    [SupplyParameterFromForm] private string? UserName { get; set; }
+    [SupplyParameterFromForm] private string? Repeat { get; set; }
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Accounts.HasPasswordAsync()) Navigation.NavigateTo("/login");
+        UserName ??= "admin";
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (Password is null || Password.Length < AccountService.MinimumLength)
+            _error = $"Use at least {AccountService.MinimumLength} characters.";
+        else if (Password != Repeat)
+            _error = "The two passwords are not the same.";
+        else if (string.IsNullOrWhiteSpace(UserName))
+            _error = "Give a user name.";
+        else if (await Accounts.CreateFirstAsync(UserName, Password) is { } user)
+        {
+            await AccountService.SignInAsync(HttpContext, user);
+            Navigation.NavigateTo("/");
+        }
+    }
+}

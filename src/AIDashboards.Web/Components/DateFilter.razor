@@ -1,0 +1,24 @@
+<div class="date-filter" role="group" aria-label="Dates">
+    @foreach (var (value, text) in DatePeriods.All)
+    {
+        <button type="button" class="@(Period == value ? "on" : null)" aria-pressed="@(Period == value ? "true" : "false")"
+                @onclick="() => Changed.InvokeAsync((value, From, To))">@text</button>
+    }
+    @if (Period == DatePeriods.Custom)
+    {
+        <label>Start date <input type="date" value="@Iso(From)" @onchange="e => Changed.InvokeAsync((Period, Day(e), To))" /></label>
+        <label>End date <input type="date" value="@Iso(To)" @onchange="e => Changed.InvokeAsync((Period, From, Day(e)))" /></label>
+    }
+</div>
+
+@code {
+    [Parameter] public string Period { get; set; } = DatePeriods.Today;
+    [Parameter] public DateOnly? From { get; set; }
+    [Parameter] public DateOnly? To { get; set; }
+    [Parameter] public EventCallback<(string Period, DateOnly? From, DateOnly? To)> Changed { get; set; }
+
+    private static string Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd") ?? "";
+
+    private static DateOnly? Day(ChangeEventArgs change) =>
+        DateOnly.TryParseExact(change.Value?.ToString(), "yyyy-MM-dd", out var day) ? day : null;
+}

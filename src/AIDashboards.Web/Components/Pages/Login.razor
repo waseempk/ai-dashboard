@@ -1,0 +1,46 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject AccountService Accounts
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in</PageTitle>
+
+<div class="auth">
+    <h1>Sign in</h1>
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+    <form method="post" @formname="login" @onsubmit="SubmitAsync">
+        <AntiforgeryToken />
+        <label for="user">User name</label>
+        <input id="user" name="UserName" value="@UserName" autocomplete="username" />
+        <label for="password">Password</label>
+        <input id="password" name="Password" type="password" autocomplete="current-password" />
+        <button type="submit">Sign in</button>
+    </form>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm] private string? Password { get; set; }
+    [SupplyParameterFromForm] private string? UserName { get; set; }
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await Accounts.HasPasswordAsync()) Navigation.NavigateTo("/setup");
+        UserName ??= "admin";
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (await Accounts.CheckAsync(UserName ?? "", Password ?? "") is { } user)
+        {
+            await AccountService.SignInAsync(HttpContext, user);
+            Navigation.NavigateTo("/");
+        }
+        else _error = "That user name and password are not right.";
+    }
+}

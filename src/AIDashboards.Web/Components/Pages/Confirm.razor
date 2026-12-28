@@ -1,0 +1,391 @@
+@page "/confirm"
+@attribute [Authorize(Roles = "Admin,Editor")]
+@using AIDashboards.Ai
+@using AIDashboards.Core
+@using AIDashboards.Db
+@inject ReviewService Reviews
+@implements IDisposable
+
+<PageTitle>Check the cards</PageTitle>
+
+<PageHead Title="Check the cards">
+    <Lead>A card appears on your dashboard only after you press Correct.</Lead>
+</PageHead>
+
+<DatabasePicker />
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+}
+
+@if (_cards is null)
+{
+    <MudProgressLinear Indeterminate="true" aria-label="Loading" />
+}
+else if (Current is not { } card)
+{
+    <MudText Class="mb-3">
+        @(_leftOut.Count > 0 ? "We are not sure enough to suggest another card." : "No cards are waiting.")
+    </MudText>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/">See the dashboard</MudButton>
+    <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/add" Class="ml-3">Describe a card</MudButton>
+    <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/analyse">Choose tables</MudButton>
+}
+else
+{
+    <section class="panel narrow">
+        <div class="muted">Card @(_index + 1) of @_cards.Count</div>
+        <h2>@card.Definition.Title</h2>
+
+        @if (ReviewService.Open(card) is { } question)
+        {
+            @if (question.Kind == "values")
+            {
+                var leaves = LeavesOut(card, question);
+                // A list of status names has one row each, so counting them says nothing.
+                var counts = _options.Any(o => o.Count > 1);
+                var subject = $"{RuleText.Words(question.Table)} {RuleText.Words(question.Column)}";
+                <div class="box decide">
+                    <h3>@(leaves ? "Tick what to LEAVE OUT of this card" : "Tick what to COUNT in this card")</h3>
+                    <ul>
+                        <li><strong>Ticked</strong> = @(leaves ? "left out of the number" : "counted in the number")</li>
+                        <li><strong>Not ticked</strong> = @(leaves ? "counted in the number" : "left out of the number")</li>
+                    </ul>
+                </div>
+                <section class="box">
+                    <h3>Why we ask</h3>
+                    <p>@question.Text</p>
+                </section>
+                <table class="grid choose">
+                    <thead><tr><th>@Capital(subject)</th>@if (counts) { <th>Recent rows</th> }<th>Result</th></tr></thead>
+                    <tbody>
+                        @foreach (var option in _options)
+                        {
+                            var ticked = _picked.Contains(option.Value);
+                            var counted = ticked != leaves;
+                            <tr>
+                                <td>
+                                    <label>
+                                        <input type="checkbox" checked="@ticked" @onchange="e => Pick(option.Value, e.Value is true)" />
+                                        @(option.Label ?? option.Value)
+                                    </label>
+                                </td>
+                                @if (counts) { <td>@option.Count.ToString("N0")</td> }
+                                <td><span class="tag @(counted ? "in" : "out")">@(counted ? "Counted" : "Left out")</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (counts)
+                {
+                    <p class="muted">Rows are counted from the most recent 1,000.</p>
+                }
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" Disabled="@(_busy || _picked.Count == 0)"
+                           OnClick="() => AnswerAsync(question, _picked.ToList())">Use these</MudButton>
+            }
+            else
+            {
+                <div class="box decide">
+                    <h3>Please answer</h3>
+                    <p>@question.Text</p>
+                </div>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy"
+                           OnClick="@(() => AnswerAsync(question, ["yes"]))">Yes</MudButton>
+                <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => LeaveOutAsync(question, false)">No</MudButton>
+            }
+            <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="() => LeaveOutAsync(question, true)">I don't know</MudButton>
+        }
+        else if (_preview is { } preview)
+        {
+            <div class="check-result">
+                @foreach (var change in preview.Result.Changes ?? [])
+                {
+                    <div class="check-figure">
+                        @Display.Describe(preview.Definition, change). @(change.Worse ? "Would show today." : "Within limits today.")
+                    </div>
+                }
+                @foreach (var row in preview.Result.Summary)
+                {
+                    <div class="check-figure">
+                        @row.Count.ToString("N0") @card.Definition.Noun.ToLowerInvariant()
+                        @foreach (var (name, value) in row.Measures.Where(m => card.Definition.Measures.Any(x => x.Name == m.Key && x.Fn != "count")))
+                        {
+                            <span> · @RuleText.Words(name) @value?.ToString("N2") @row.Currency</span>
+                        }
+                    </div>
+                }
+                @if (preview.Result.Summary.Count == 0)
+                {
+                    <div class="check-figure">Nothing matches today</div>
+                }
+            </div>
+
+            @foreach (var warning in card.Review.Warnings)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-2" Dense="true">@warning</MudAlert>
+            }
+
+            @if (card.Review.Questions.Any(q => q.Kind == "values" && q.Answer is not null))
+            {
+                <section class="box decide">
+                    <h3>Please check: this changes the number</h3>
+                    @foreach (var answered in card.Review.Questions.Where(q => q.Kind == "values" && q.Answer is not null))
+                    {
+                        <div class="decision">
+                            <div>
+                                <strong>@(LeavesOut(card, answered) ? "Left out of this card" : "Counted in this card") (@answered.Meaning)</strong>
+                                <ul class="chips">
+                                    @foreach (var value in answered.Answer!)
+                                    {
+                                        <li>@answered.Labels.GetValueOrDefault(value, value)</li>
+                                    }
+                                </ul>
+                            </div>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => ChangeAsync(answered)">Change</MudButton>
+                        </div>
+                    }
+                </section>
+            }
+
+            <CardRule Definition="card.Definition" Conditions="preview.Conditions" />
+            <LimitsEditor Definition="card.Definition" Changed="SetLimitAsync" Busy="_busy" />
+
+            @if (card.Review.Assumptions.Count > 0)
+            {
+                <section class="box assumed">
+                    <h3>What was assumed</h3>
+                    <ul>
+                        @foreach (var assumption in card.Review.Assumptions)
+                        {
+                            <li>@assumption</li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            @if (preview.Rows.Rows.Count > 0)
+            {
+                <h3 class="examples">Examples from your data</h3>
+                <MudSimpleTable Dense="true" Class="mb-3 rows" Style="overflow-x:auto">
+                    <thead><tr>@foreach (var column in preview.Rows.Columns) { <th>@Capital(RuleText.Words(column))</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var row in preview.Rows.Rows)
+                        {
+                            <tr>@foreach (var value in row) { <td>@value</td> }</tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            }
+            <details class="mb-3">
+                <summary>Details (tables and columns)</summary>
+                <CardDetails Definition="preview.Definition" />
+            </details>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ConfirmAsync">Correct</MudButton>
+            <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="StartFixAsync">Fix</MudButton>
+            <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="RemoveAsync">Remove</MudButton>
+            @if (card.WasLive)
+            {
+                <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="CancelEditAsync">Cancel edit</MudButton>
+            }
+        }
+        else
+        {
+            <MudProgressLinear Indeterminate="true" aria-label="Loading numbers" />
+        }
+        <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="SkipAsync">Skip</MudButton>
+
+        @if (_fixing && _preview is not null)
+        {
+            <div class="box fix">
+            <h3>Fix this card</h3>
+            <p class="muted">Untick a condition to stop using it, then press Apply.</p>
+            @if (_dates.Count > 0 && card.Definition.AgeFrom is not null)
+            {
+                <MudSelect T="string" @bind-Value="_date" Label="Date that makes it late">
+                    @foreach (var date in _dates)
+                    {
+                        <MudSelectItem T="string" Value="@date">@RuleText.Words(date)</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+            @for (var i = 0; i < card.Definition.Filters.Count; i++)
+            {
+                var index = i;
+                <div>
+                    <MudCheckBox T="bool" Value="!_dropped.Contains(index)" ValueChanged="v => Keep(index, v)"
+                                 Label="@($"Only where {_preview.Conditions[index]}")" />
+                </div>
+            }
+            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="ApplyAsync">Apply</MudButton>
+            <MudTextField @bind-Value="_text" Label="Or tell us what is wrong" Lines="2" MaxLength="500" Class="mt-3"
+                          HelperText="Your words and the card's table and column ids are sent to the AI." />
+            <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_text))" OnClick="ReviseAsync">
+                Ask the AI again
+            </MudButton>
+            </div>
+        }
+    </section>
+}
+
+@if (_leftOut.Count > 0)
+{
+    <section class="box ideas">
+        <h3>Ideas we left out</h3>
+        <ul>
+            @foreach (var idea in _leftOut)
+            {
+                <li><strong>@idea.Title.</strong> @idea.Reason</li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private List<ProposedCard>? _cards;
+    private List<LeftOut> _leftOut = [];
+    private List<ValueOption> _options = [];
+    private readonly HashSet<string> _picked = [];
+    private readonly HashSet<int> _dropped = [];
+    private List<string> _dates = [];
+    private CardPreview? _preview;
+    private int _index;
+    private bool _busy, _fixing;
+    private string? _error, _text, _date;
+    private readonly CancellationTokenSource _leaving = new();
+
+    [SupplyParameterFromQuery(Name = "card")] public int? CardId { get; set; }
+    [SupplyParameterFromQuery] public bool Edit { get; set; }
+
+    private ProposedCard? Current => _cards is { Count: > 0 } ? _cards[_index] : null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        // Edit on the dashboard comes straight to that card, with the ways of changing it open.
+        if (CardId is { } wanted)
+            _index = Math.Max(0, (await Reviews.PendingAsync()).Cards.FindIndex(c => c.Id == wanted));
+        await DoAsync(() => Task.CompletedTask);
+        if (Edit && _preview is not null) await StartFixAsync();
+        StateHasChanged();
+    }
+
+    // Every action ends by reading the cards again, so the screen shows what is saved.
+    private async Task DoAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+            (_cards, _leftOut) = await Reviews.PendingAsync();
+            _index = _cards.Count == 0 ? 0 : _index % _cards.Count;
+            _preview = null;
+            _fixing = false;
+            _picked.Clear();
+            _options = [];
+            if (Current is { } card)
+            {
+                if (ReviewService.Open(card) is { Kind: "values" } question)
+                {
+                    _options = await Reviews.ValuesAsync(card.Id, question, _leaving.Token);
+                    _picked.UnionWith(question.Suggested.Where(s => _options.Any(o => o.Value == s)));
+                }
+                else if (ReviewService.Open(card) is null)
+                    _preview = await Reviews.PreviewAsync(card, _leaving.Token);
+            }
+        }
+        catch (AiException error)
+        {
+            _error = error.Message;
+        }
+        catch (CardInvalidException)
+        {
+            _error = "This change does not work with your tables, so it was not saved.";
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            _error = DatabaseKinds.Describe(error);
+            _cards ??= [];
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task ChangeAsync(Question question) => DoAsync(() => Reviews.ChangeAnswerAsync(Current!.Id, question.Id));
+
+    private static string Capital(string text) => text.Length == 0 ? "Counted" : char.ToUpperInvariant(text[0]) + text[1..];
+
+    // Whether the condition that uses the answer keeps the picked values or removes them.
+    private static bool LeavesOut(ProposedCard card, Question question) =>
+        card.Definition.Filters.Concat(card.Definition.Related.SelectMany(r => r.Filters)).SelectMany(f => f.Any ?? [f])
+            .Any(f => f.Op is "notIn" or "!=" && f.Value is { ValueKind: System.Text.Json.JsonValueKind.Object } value &&
+                      value.TryGetProperty("answer", out var id) && id.GetString() == question.Id);
+
+    private void Pick(string value, bool on)
+    {
+        if (on) _picked.Add(value);
+        else _picked.Remove(value);
+    }
+
+    private void Keep(int index, bool keep)
+    {
+        if (keep) _dropped.Remove(index);
+        else _dropped.Add(index);
+    }
+
+    private Task AnswerAsync(Question question, List<string> values)
+    {
+        var labels = _options.Where(o => o.Label is not null && values.Contains(o.Value)).ToDictionary(o => o.Value, o => o.Label!);
+        return DoAsync(() => Reviews.AnswerAsync(Current!.Id, question.Id, values, labels));
+    }
+
+    private Task LeaveOutAsync(Question question, bool unsure) => DoAsync(async () =>
+    {
+        var id = Current!.Id;
+        // "No" to a link is remembered, so later suggestions do not rely on it.
+        if (!unsure && question.Kind == "link") await Reviews.AnswerAsync(id, question.Id, ["no"], []);
+        await Reviews.RemoveAsync(id, unsure ? $"Not known: {question.Text}" : $"You answered no: {question.Text}");
+    });
+
+    private Task ConfirmAsync() => DoAsync(() => Reviews.ConfirmAsync(Current!.Id));
+
+    private Task RemoveAsync() => DoAsync(() => Reviews.RemoveAsync(Current!.Id));
+
+    private Task CancelEditAsync() => DoAsync(() => Reviews.CancelEditAsync(Current!.Id));
+
+    private Task SkipAsync()
+    {
+        _index++;
+        return DoAsync(() => Task.CompletedTask);
+    }
+
+    private async Task StartFixAsync()
+    {
+        _dropped.Clear();
+        _text = null;
+        _date = Current!.Definition.AgeFrom;
+        _dates = await Reviews.DateFieldsAsync(Current);
+        _fixing = true;
+    }
+
+    private Task ApplyAsync() => DoAsync(() => Reviews.AdjustAsync(Current!.Id, _dropped, _date));
+
+    private Task SetLimitAsync((string Key, decimal Value) limit) =>
+        DoAsync(() => Reviews.SetLimitAsync(Current!.Id, limit.Key, limit.Value));
+
+    private async Task ReviseAsync()
+    {
+        var better = true;
+        await DoAsync(async () => better = await Reviews.ReviseAsync(Current!.Id, _text!.Trim(), _leaving.Token));
+        if (!better) _error = "The AI could not make that change. The card is as it was.";
+    }
+
+    public void Dispose()
+    {
+        _leaving.Cancel();
+        _leaving.Dispose();
+    }
+}

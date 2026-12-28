@@ -1,0 +1,223 @@
+@page "/ai"
+@attribute [Authorize(Roles = "Admin")]
+@using System.Text.Json
+@using AIDashboards.Ai
+@using AIDashboards.Data
+@inject AiSettingsService Settings
+
+<PageTitle>AI settings</PageTitle>
+
+<PageHead Title="AI settings">
+    <Lead>AI is only used to suggest and create cards, with your own API key. The provider charges you for each request. Refreshing uses no AI.</Lead>
+</PageHead>
+
+<div class="split">
+    <section class="panel">
+        <h2>Service</h2>
+        <MudRadioGroup T="string" Value="_provider" ValueChanged="SwitchAsync" Class="choices">
+            <MudRadio T="string" Value="@AiProviders.Claude" Color="Color.Primary">Claude, from Anthropic</MudRadio>
+            <MudRadio T="string" Value="@AiProviders.OpenAi" Color="Color.Primary">OpenAI</MudRadio>
+        </MudRadioGroup>
+
+        <MudTextField @bind-Value="_key" Label="@($"{ProviderName} API key")" InputType="InputType.Password" autocomplete="off"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-4"
+                      HelperText="@(_hasKey ? "A key is saved. Leave empty to keep it." : "Saved encrypted on this computer.")" />
+        <MudSelect T="string" @bind-Value="_model" Label="Model" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-4"
+                   HelperText="Higher in the list is more capable and costs more.">
+            @foreach (var (id, note) in Models)
+            {
+                <MudSelectItem T="string" Value="@id">@id@note</MudSelectItem>
+            }
+        </MudSelect>
+        @if (_provider == AiProviders.Claude)
+        {
+            <MudCheckBox @bind-Value="_fallbacks" Color="Color.Primary" Class="mt-2"
+                         Label="If the model declines a request, let another Claude model answer" />
+        }
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync" Disabled="_busy">
+                Save and use @ProviderName
+            </MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_hasKey || _provider != _active)">Test key</MudButton>
+        </div>
+        @if (_message is not null)
+        {
+            <MudAlert Severity="_severity" Class="mt-4" Dense="true">@_message</MudAlert>
+        }
+    </section>
+
+    <aside>
+        <h2>Where your request goes</h2>
+        <p>Only the service marked here is contacted. Each keeps its own key.</p>
+        <p><strong>In use: @(_activeHasKey ? Name(_active) : "none yet")</strong></p>
+        @if (_provider == AiProviders.Claude)
+        {
+            <p>
+                Anthropic says it deletes API data
+                <MudLink Href="https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data" Target="_blank" rel="noopener">within 30 days</MudLink>,
+                with exceptions.
+            </p>
+        }
+        else
+        {
+            <p>
+                OpenAI says it keeps abuse-monitoring logs for
+                <MudLink Href="https://developers.openai.com/api/docs/guides/your-data" Target="_blank" rel="noopener">up to 30 days</MudLink>.
+                The app asks it not to store the replies.
+            </p>
+        }
+    </aside>
+</div>
+
+<h2>What was sent, and what it cost</h2>
+<DateFilter Period="@_period" From="_from" To="_to" Changed="SetDatesAsync" />
+<div class="tiles">
+    <div class="stat">
+        <span>Approximate cost</span>
+        <strong>@Money(_usage.Cost)</strong>
+    </div>
+    <div class="stat">
+        <span>Requests</span>
+        <strong>@_usage.Requests.ToString("N0")</strong>
+    </div>
+    <div class="stat">
+        <span>Tokens sent and received</span>
+        <strong>@((_usage.InputTokens + _usage.OutputTokens).ToString("N0"))</strong>
+    </div>
+</div>
+<p class="muted">
+    The cost is an estimate in US dollars from list prices. Your provider's bill is the real figure.
+    @if (_usage.NoReply > 0)
+    {
+        <text>Not counted: @_usage.NoReply that failed or @(_usage.NoReply == 1 ? "was" : "were") stopped, which the provider may still charge for.</text>
+    }
+    @if (_usage.NoPrice > 0)
+    {
+        <text>Not counted: @_usage.NoPrice to a model with no known price.</text>
+    }
+</p>
+@if (_usage.Requests == 0)
+{
+    <p class="muted">Nothing was sent to the AI in these dates.</p>
+}
+else if (_usage.Requests > _usage.Latest.Count)
+{
+    <p class="muted">The latest @_usage.Latest.Count are listed below. The totals include all of them.</p>
+}
+<MudExpansionPanels Elevation="0" Outlined="true">
+    @foreach (var call in _usage.Latest)
+    {
+        <MudExpansionPanel @key="call.Id" Text="@Heading(call)">
+            <SentData Message="@Message(call)" />
+        </MudExpansionPanel>
+    }
+</MudExpansionPanels>
+
+@code {
+    private string _provider = AiProviders.Claude, _active = AiProviders.Claude;
+    private string? _key, _model, _message;
+    private bool _hasKey, _activeHasKey, _fallbacks = true, _busy;
+    private Severity _severity;
+    private AiUsage _usage = new([], 0, 0, 0, 0, 0, 0);
+    private string _period = DatePeriods.Today;
+    private DateOnly? _from, _to;
+
+    private IEnumerable<(string Id, string Note)> Models
+    {
+        get
+        {
+            (string Id, string Note)[] known = _provider == AiProviders.OpenAi
+                ? [("gpt-6.3-astra", " (most capable)"), ("gpt-6.2-sol", " (recommended)"),
+                    ("gpt-6.1-terra", " (faster)"), ("gpt-6-luna", " (lowest cost)")]
+                : [("claude-fable-5-2", " (most capable)"), ("claude-opus-5-6", " (recommended)"),
+                    ("claude-sonnet-5-6", " (faster)"), ("claude-haiku-5-5", " (lowest cost)")];
+            // A model saved earlier stays selectable.
+            return _model is null || known.Any(m => m.Id == _model) ? known : known.Append((_model, ""));
+        }
+    }
+
+    private string ProviderName => Name(_provider);
+
+    private static string Name(string provider) => provider == AiProviders.OpenAi ? "OpenAI" : "Claude";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync(null);
+        await LoadUsageAsync();
+    }
+
+    private async Task LoadAsync(string? provider)
+    {
+        var shown = await Settings.GetAsync(provider);
+        var active = await Settings.GetAsync();
+        (_provider, _model, _hasKey, _fallbacks) = (shown.Provider, shown.Model, shown.HasKey, shown.Fallbacks);
+        (_active, _activeHasKey) = (active.Provider, active.HasKey);
+    }
+
+    private async Task SetDatesAsync((string Period, DateOnly? From, DateOnly? To) chosen)
+    {
+        (_period, _from, _to) = chosen;
+        await LoadUsageAsync();
+    }
+
+    // Here "Today" means today's requests only.
+    private async Task LoadUsageAsync()
+    {
+        var today = DashboardService.Today();
+        var range = _period == DatePeriods.Today ? new(today, today) : DatePeriods.Range(_period, today, _from, _to);
+        _usage = await Settings.UsageAsync(range?.From, range?.To);
+    }
+
+    // Small amounts keep a third decimal, so they do not show as nothing.
+    private static string Money(decimal dollars) => "$" + dollars.ToString(dollars is > 0 and < 1 ? "0.000" : "N2", System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task SwitchAsync(string provider)
+    {
+        (_key, _message) = (null, null);
+        await LoadAsync(provider);
+    }
+
+    private async Task SaveAsync()
+    {
+        await Settings.SaveAsync(_provider, _model ?? "", _key, _fallbacks);
+        _key = null;
+        await LoadAsync(null);
+        (_message, _severity) = _hasKey
+            ? ($"Saved. {ProviderName} is now in use.", Severity.Success)
+            : ($"Saved, but there is no {ProviderName} key yet.", Severity.Warning);
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        try
+        {
+            await (await Settings.ProviderAsync())!.TestAsync();
+            (_message, _severity) = ("The key and model work.", Severity.Success);
+        }
+        catch (AiException error)
+        {
+            (_message, _severity) = (error.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // The stored request also holds the app's own instructions, which are not shown.
+    private static string Message(AiCall call)
+    {
+        using var request = JsonDocument.Parse(call.RequestJson);
+        return request.RootElement.GetProperty("user").GetString() ?? "";
+    }
+
+    private static string Heading(AiCall call)
+    {
+        var tokens = call.InputTokens + call.OutputTokens == 0 ? "" : $", {call.InputTokens:N0} tokens in, {call.OutputTokens:N0} out";
+        var cost = call.InputTokens + call.OutputTokens > 0 && Pricing.Cost(call.Model, call.InputTokens, call.OutputTokens) is { } dollars
+            ? $", about {Money(dollars)}" : "";
+        return $"{call.Utc.ToLocalTime():dd MMM HH:mm}, {call.Purpose}: {call.Outcome}{tokens}{cost}";
+    }
+
+}

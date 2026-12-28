@@ -1,0 +1,1452 @@
+{
+ "systems": [
+  {
+   "name": "E-commerce",
+   "now": [
+    {
+     "name": "High-risk orders and open chargebacks",
+     "means": "Orders flagged for fraud review; disputes needing evidence, with value and deadline",
+     "who": "CFO",
+     "needs": "orders.risk_level, disputes",
+     "rule": "limit"
+    },
+    {
+     "name": "Payments uncaptured, failed or pending",
+     "means": "Count and value authorised but not captured, declined or waiting",
+     "who": "CFO",
+     "needs": "transactions.status, financial_status",
+     "rule": "stuck"
+    },
+    {
+     "name": "Orders awaiting fulfilment, and those past promised ship date",
+     "means": "Paid but unshipped orders: count, value, age",
+     "who": "COO",
+     "needs": "fulfillment_status, promised_date",
+     "rule": "overdue"
+    },
+    {
+     "name": "Marketplace account health",
+     "means": "Distance from the limits. Amazon: order defects under 1%, late shipments under 4%, cancellations under 2.5%. The post is about two years old, so re-check",
+     "who": "COO, CEO",
+     "needs": "marketplace performance reports",
+     "rule": "limit"
+    },
+    {
+     "name": "Returns and refunds waiting",
+     "means": "Open return requests by age and value",
+     "who": "COO, CFO",
+     "needs": "returns.status, refunds",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Gross sales",
+     "means": "Sales before discounts and returns",
+     "who": "CFO",
+     "needs": "line_items: price × quantity"
+    },
+    {
+     "name": "Net sales",
+     "means": "Gross sales − discounts − returns",
+     "who": "CEO, CFO",
+     "needs": "orders, discounts, refunds"
+    },
+    {
+     "name": "Total sales",
+     "means": "Net sales + shipping + taxes + duties + fees; not a revenue figure",
+     "who": "CFO",
+     "needs": "orders: total, tax, shipping"
+    },
+    {
+     "name": "Orders",
+     "means": "Number of orders placed",
+     "who": "CEO, COO",
+     "needs": "orders: id, created_at"
+    },
+    {
+     "name": "Average order value",
+     "means": "(Gross sales − discounts) ÷ orders; returns not deducted",
+     "who": "CMO, CFO",
+     "needs": "orders, discounts"
+    },
+    {
+     "name": "Gross profit and gross margin %",
+     "means": "Net sales − cost of goods; that ÷ net sales",
+     "who": "CFO, CEO",
+     "needs": "net sales, variant cost"
+    },
+    {
+     "name": "Contribution margin per order",
+     "means": "(Net sales + shipping charged − product, fulfilment, shipping, payment and ad costs) ÷ orders",
+     "who": "CFO",
+     "needs": "orders, carrier, payment and ad costs"
+    },
+    {
+     "name": "Conversion rate",
+     "means": "Sessions with a completed checkout ÷ all sessions",
+     "who": "CMO, CEO",
+     "needs": "sessions, orders"
+    },
+    {
+     "name": "Checkout funnel",
+     "means": "Share of sessions adding to cart; share reaching checkout",
+     "who": "CMO",
+     "needs": "session events"
+    },
+    {
+     "name": "Cart abandonment rate",
+     "means": "1 − (completed orders ÷ carts created)",
+     "who": "CMO",
+     "needs": "carts, abandoned checkouts"
+    },
+    {
+     "name": "Returning customer rate",
+     "means": "Returning customers ÷ all customers",
+     "who": "CMO, CEO",
+     "needs": "customers, orders"
+    },
+    {
+     "name": "Spend per customer by cohort",
+     "means": "Average total spent so far by customers who joined in the same period",
+     "who": "CMO, CFO",
+     "needs": "first_order_date, orders"
+    },
+    {
+     "name": "Return rate",
+     "means": "Returned value ÷ sales; also by units",
+     "who": "CFO, COO",
+     "needs": "refunds, return_reason"
+    },
+    {
+     "name": "Sales by channel, product and region",
+     "means": "Net sales split by each",
+     "who": "CEO, CMO",
+     "needs": "orders.channel, SKU, country"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Falling conversion rate",
+     "bad": "down"
+    },
+    {
+     "name": "Falling net sales",
+     "bad": "down"
+    },
+    {
+     "name": "Falling margin per order",
+     "bad": "down"
+    },
+    {
+     "name": "Rising return rate",
+     "bad": "up"
+    },
+    {
+     "name": "Rising cart abandonment",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "ERP and finance",
+   "now": [
+    {
+     "name": "Cash balance",
+     "means": "Sum of all bank balances, by entity and currency",
+     "who": "CFO, CEO",
+     "needs": "bank_accounts, bank transactions",
+     "rule": "limit"
+    },
+    {
+     "name": "Cash flow forecast",
+     "means": "Opening cash + expected receipts − expected payments; compare with the last forecast",
+     "who": "CFO",
+     "needs": "open receivables and payables, payroll, loans",
+     "rule": "limit"
+    },
+    {
+     "name": "Tax, loan payments and covenant tests due",
+     "means": "Next dates and amounts; covenant ratio against its limit",
+     "who": "CFO, CEO",
+     "needs": "tax liabilities, debt schedule",
+     "rule": "overdue"
+    },
+    {
+     "name": "Overdue receivables",
+     "means": "Unpaid invoice balance where due date has passed",
+     "who": "CFO",
+     "needs": "ar_invoices: customer, due_date, balance",
+     "rule": "limit"
+    },
+    {
+     "name": "Receivables ageing",
+     "means": "Open balance by days late, e.g. 1–30, 31–60, 61–90, 90+",
+     "who": "CFO",
+     "needs": "ar_invoices, credits, unapplied cash",
+     "rule": "limit"
+    },
+    {
+     "name": "Customers over credit limit, broken payment promises, disputes",
+     "means": "Balance above limit; promised date missed; invoice disputed",
+     "who": "CFO",
+     "needs": "credit_limit, ar_balance, collection cases",
+     "rule": "overdue"
+    },
+    {
+     "name": "Bills due and past due",
+     "means": "Open bill balance by due date: today, this week, late",
+     "who": "CFO",
+     "needs": "ap_bills: vendor, due_date, balance, hold",
+     "rule": "stuck"
+    },
+    {
+     "name": "Early-payment discounts expiring or lost",
+     "means": "Discount still available by date; taken against lost",
+     "who": "CFO",
+     "needs": "ap_bills: discount_date, discount_amt",
+     "rule": "overdue"
+    },
+    {
+     "name": "Approvals waiting",
+     "means": "Journals, bills, payments and expenses: count, value, age, approver",
+     "who": "CFO",
+     "needs": "workflow: amount, approver, submitted_at",
+     "rule": "limit"
+    },
+    {
+     "name": "Delivered or ordered but not billed",
+     "means": "Value of orders not yet invoiced",
+     "who": "CFO, COO",
+     "needs": "sales_orders, fulfilments, invoices",
+     "rule": "stuck"
+    },
+    {
+     "name": "Close status and days to close",
+     "means": "Periods still open; statement date − period end date",
+     "who": "CFO",
+     "needs": "accounting_periods, close tasks",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Revenue and growth",
+     "means": "(Current − prior) ÷ prior",
+     "who": "CEO, CFO",
+     "needs": "ledger revenue, invoices"
+    },
+    {
+     "name": "Gross margin %",
+     "means": "(Revenue − cost of sales) ÷ revenue",
+     "who": "CEO, CFO",
+     "needs": "ledger revenue and cost of sales"
+    },
+    {
+     "name": "Operating expense ratio",
+     "means": "Operating expenses ÷ revenue",
+     "who": "CFO",
+     "needs": "ledger expenses by account, department"
+    },
+    {
+     "name": "EBITDA and margin",
+     "means": "Net income + interest + tax + depreciation + amortisation; that ÷ revenue",
+     "who": "CFO, CEO",
+     "needs": "income statement"
+    },
+    {
+     "name": "Net profit margin",
+     "means": "Net income ÷ revenue",
+     "who": "CEO",
+     "needs": "income statement"
+    },
+    {
+     "name": "Budget against actual",
+     "means": "(Actual − budget) ÷ budget; urgent if over the agreed limit",
+     "who": "CFO, CEO",
+     "needs": "ledger actuals, budget"
+    },
+    {
+     "name": "Forecast accuracy",
+     "means": "1 − (absolute(actual − forecast) ÷ actual)",
+     "who": "CFO",
+     "needs": "saved forecast versions, actuals"
+    },
+    {
+     "name": "Operating cash flow",
+     "means": "Net income + non-cash expenses ± working capital changes",
+     "who": "CFO",
+     "needs": "cash flow statement"
+    },
+    {
+     "name": "Free cash flow",
+     "means": "Operating cash flow − capital spending",
+     "who": "CFO, CEO",
+     "needs": "cash flow statement, asset additions"
+    },
+    {
+     "name": "Working capital, current and quick ratios",
+     "means": "Current assets − current liabilities; current assets ÷ current liabilities; (cash + securities + receivables) ÷ current liabilities",
+     "who": "CFO",
+     "needs": "balance sheet"
+    },
+    {
+     "name": "Days sales outstanding (DSO)",
+     "means": "(Average receivables ÷ credit sales) × days",
+     "who": "CFO",
+     "needs": "receivable balances, credit sales"
+    },
+    {
+     "name": "Days payable outstanding (DPO)",
+     "means": "(Average payables ÷ cost of goods sold) × days",
+     "who": "CFO, procurement head",
+     "needs": "payable balances, cost of goods or purchases"
+    },
+    {
+     "name": "Days of inventory (DIO) and cash conversion cycle",
+     "means": "DIO = average inventory ÷ cost of goods × days; cycle = DIO + DSO − DPO",
+     "who": "CFO, COO",
+     "needs": "inventory, receivables, payables"
+    },
+    {
+     "name": "Debt and runway",
+     "means": "Debt ÷ equity; EBIT ÷ interest; cash ÷ monthly net burn. Urgent if runway is short",
+     "who": "CFO, CEO",
+     "needs": "debt ledger, equity, cash"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Costs over budget",
+     "bad": "up"
+    },
+    {
+     "name": "Falling margin",
+     "bad": "down"
+    },
+    {
+     "name": "Customers paying more slowly",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "CRM",
+   "now": [
+    {
+     "name": "Overdue deals",
+     "means": "Close date has passed but the deal is still open",
+     "who": "Sales head, CFO",
+     "needs": "opportunity: close_date, is_closed",
+     "rule": "overdue"
+    },
+    {
+     "name": "Pushed deals",
+     "means": "Close date moved out of the period",
+     "who": "Sales head, CFO",
+     "needs": "close_date history",
+     "rule": "limit"
+    },
+    {
+     "name": "Stalled deals",
+     "means": "Time in stage exceeds your limit for that stage: count and value",
+     "who": "Sales head",
+     "needs": "stage duration, last_activity",
+     "rule": "stuck"
+    },
+    {
+     "name": "Overdue follow-ups and renewals due",
+     "means": "Late tasks on open deals; contracts ending in 30/60/90 days with no renewal",
+     "who": "Sales head, CEO",
+     "needs": "tasks.due_date, contract.end_date",
+     "rule": "overdue"
+    },
+    {
+     "name": "Leads not contacted, and response time",
+     "means": "Leads still waiting; time from assignment to first contact",
+     "who": "Sales head, CMO",
+     "needs": "assigned_at, first_activity",
+     "rule": "stuck"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Closed-won revenue against target",
+     "means": "Won deal value ÷ quota",
+     "who": "CEO, sales head",
+     "needs": "opportunity: amount, stage; quota"
+    },
+    {
+     "name": "Open pipeline",
+     "means": "Value of all deals still open in the period",
+     "who": "Sales head, CEO",
+     "needs": "amount, close_date"
+    },
+    {
+     "name": "Weighted pipeline",
+     "means": "Sum of deal amount × stage probability",
+     "who": "CFO, sales head",
+     "needs": "amount, probability"
+    },
+    {
+     "name": "Pipeline coverage",
+     "means": "Open pipeline ÷ quota still to win",
+     "who": "Sales head",
+     "needs": "amount, quota"
+    },
+    {
+     "name": "Forecast by category",
+     "means": "Closed won, commit, best case, open pipeline",
+     "who": "Sales head, CFO",
+     "needs": "forecast_category"
+    },
+    {
+     "name": "Sales forecast accuracy",
+     "means": "1 − (absolute(forecast − actual) ÷ actual); needs saved snapshots",
+     "who": "CFO, CEO",
+     "needs": "forecast snapshots, closed won"
+    },
+    {
+     "name": "Pipeline movement",
+     "means": "Opening + new + increased + moved in − won − lost − decreased − moved out",
+     "who": "Sales head",
+     "needs": "opportunity history"
+    },
+    {
+     "name": "Win rate",
+     "means": "Won ÷ (won + lost), by count or value",
+     "who": "Sales head",
+     "needs": "is_won, is_closed"
+    },
+    {
+     "name": "Average deal size",
+     "means": "Won value ÷ won deals",
+     "who": "Sales head, CFO",
+     "needs": "amount"
+    },
+    {
+     "name": "Sales cycle length",
+     "means": "Average days from deal creation to close",
+     "who": "Sales head, CFO",
+     "needs": "created_at, closed_at"
+    },
+    {
+     "name": "Quota attainment",
+     "means": "Share of reps at or above quota",
+     "who": "Sales head, CEO",
+     "needs": "owner, quota, amount"
+    },
+    {
+     "name": "Loss reasons",
+     "means": "Lost deals grouped by reason",
+     "who": "CEO, CMO",
+     "needs": "closed_lost_reason"
+    },
+    {
+     "name": "Customer retention and churn",
+     "means": "Gross: opening recurring revenue less losses and downgrades, ÷ opening. Net: also adds expansion",
+     "who": "CEO, CFO",
+     "needs": "subscriptions, renewals"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Pipeline too small for the target",
+     "bad": "down"
+    },
+    {
+     "name": "Falling win rate",
+     "bad": "down"
+    },
+    {
+     "name": "Rising customer churn",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Warehouse management",
+   "now": [
+    {
+     "name": "Orders past ship date",
+     "means": "Open orders whose planned ship date has passed: count and value",
+     "who": "COO",
+     "needs": "planned_ship_date, status, value",
+     "rule": "overdue"
+    },
+    {
+     "name": "Orders at risk of missing cut-off",
+     "means": "Due today, but work will not finish before carrier pickup",
+     "who": "COO",
+     "needs": "carrier_cutoff, open tasks",
+     "rule": "limit"
+    },
+    {
+     "name": "Order backlog",
+     "means": "Lines in stock and ready but not shipped: count, value, age",
+     "who": "COO, CFO",
+     "needs": "qty_open, qty_available",
+     "rule": "stuck"
+    },
+    {
+     "name": "Overdue inbound deliveries",
+     "means": "Planned arrival passed and not yet checked in",
+     "who": "COO, supply chain head",
+     "needs": "planned_arrival, yard status, carrier",
+     "rule": "overdue"
+    },
+    {
+     "name": "Received but not put away",
+     "means": "Goods waiting longer than the dock-to-stock target",
+     "who": "COO",
+     "needs": "receipt_time, putaway status",
+     "rule": "stuck"
+    },
+    {
+     "name": "Overdue tasks and short picks",
+     "means": "Tasks past their time limit; lines picked short",
+     "who": "COO",
+     "needs": "task: created, confirmed, qty_short",
+     "rule": "overdue"
+    },
+    {
+     "name": "Overdue counts and unresolved differences",
+     "means": "Counts open over 24 hours; value of unposted differences",
+     "who": "CFO",
+     "needs": "count document, difference qty, unit_cost",
+     "rule": "stuck"
+    }
+   ],
+   "trends": [
+    {
+     "name": "On-time shipments",
+     "means": "Orders shipped as planned ÷ orders shipped",
+     "who": "COO, CEO",
+     "needs": "planned and actual ship_date"
+    },
+    {
+     "name": "Dock-to-stock time",
+     "means": "Hours from arrival to put away and recorded",
+     "who": "COO",
+     "needs": "arrival_time, putaway_confirmed"
+    },
+    {
+     "name": "Picking accuracy",
+     "means": "Correct picks ÷ total picks, before shipment",
+     "who": "COO",
+     "needs": "pick confirmation, check result"
+    },
+    {
+     "name": "Order cycle time",
+     "means": "Order received to shipped (internal) or to delivered (total)",
+     "who": "COO",
+     "needs": "order_created, shipped_at, delivered_at"
+    },
+    {
+     "name": "Warehouse capacity used",
+     "means": "Space holding product ÷ total space; average and peak",
+     "who": "COO, CFO",
+     "needs": "bin capacity, occupied bins"
+    },
+    {
+     "name": "Lines or orders per labour hour",
+     "means": "Lines (or orders) picked and shipped ÷ hours worked",
+     "who": "COO",
+     "needs": "task confirmations, labour hours"
+    },
+    {
+     "name": "Distribution cost",
+     "means": "Warehouse and distribution cost ÷ net sales, or ÷ units shipped",
+     "who": "CFO",
+     "needs": "ledger cost centres, units shipped"
+    },
+    {
+     "name": "Overtime share",
+     "means": "Overtime hours ÷ total hours",
+     "who": "CFO, COO",
+     "needs": "time records"
+    },
+    {
+     "name": "On-time supplier receipts",
+     "means": "Receipts on or before due date ÷ all receipts",
+     "who": "Supply chain head",
+     "needs": "PO due_date, receipt_date"
+    },
+    {
+     "name": "Perfect order rate",
+     "means": "On-time % × complete % × damage-free % × correct-documents %",
+     "who": "CEO, COO",
+     "needs": "orders, shipments, claims, invoices"
+    },
+    {
+     "name": "Labour turnover and unplanned absence",
+     "means": "Leavers ÷ average headcount; hours absent ÷ hours scheduled",
+     "who": "COO",
+     "needs": "HR and time records"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Falling picking accuracy",
+     "bad": "down"
+    },
+    {
+     "name": "Falling on-time shipments",
+     "bad": "down"
+    }
+   ]
+  },
+  {
+   "name": "Inventory",
+   "now": [
+    {
+     "name": "Stockouts now",
+     "means": "Active items with nothing available, ranked by sales",
+     "who": "COO, CEO",
+     "needs": "on_hand, reserved, avg_daily_sales",
+     "rule": "limit"
+    },
+    {
+     "name": "Open backorders",
+     "means": "Sold but not in stock: quantity, value, age",
+     "who": "CEO, CFO",
+     "needs": "sales line: qty_backordered, price",
+     "rule": "stuck"
+    },
+    {
+     "name": "Overdue purchase orders",
+     "means": "Open PO lines past expected receipt date",
+     "who": "COO",
+     "needs": "expected_receipt_date, qty_open",
+     "rule": "overdue"
+    },
+    {
+     "name": "Projected shortage",
+     "means": "On hand + planned receipts − demand falls below zero",
+     "who": "Supply chain head",
+     "needs": "item ledger, purchase, sales and transfer lines",
+     "rule": "limit"
+    },
+    {
+     "name": "Below reorder point, nothing on order",
+     "means": "Available stock under the reorder point with no open PO",
+     "who": "Supply chain head",
+     "needs": "reorder_point, on_order, lead_time",
+     "rule": "limit"
+    },
+    {
+     "name": "Expired and expiring stock",
+     "means": "Quantity and cost expired, or expiring within a set number of days",
+     "who": "CFO, COO",
+     "needs": "lot, expiration_date, qty, cost",
+     "rule": "limit"
+    },
+    {
+     "name": "Large adjustments and write-offs",
+     "means": "Stock adjustments above a value limit",
+     "who": "CFO",
+     "needs": "adjustment: qty, cost, reason, user",
+     "rule": "limit"
+    },
+    {
+     "name": "Negative stock",
+     "means": "Items with on-hand below zero",
+     "who": "CFO",
+     "needs": "item, location, on_hand",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Inventory value",
+     "means": "Quantity on hand × unit cost",
+     "who": "CFO, CEO",
+     "needs": "on_hand, unit_cost, location"
+    },
+    {
+     "name": "Inventory turnover",
+     "means": "Cost of goods sold ÷ average inventory",
+     "who": "CFO",
+     "needs": "cost of goods, inventory balance"
+    },
+    {
+     "name": "Days on hand",
+     "means": "Average inventory ÷ cost of sales × 365",
+     "who": "CFO",
+     "needs": "cost of goods, inventory balance"
+    },
+    {
+     "name": "Days of stock remaining",
+     "means": "Quantity left ÷ average units sold per day; urgent if below supplier lead time",
+     "who": "COO",
+     "needs": "on_hand, sales history"
+    },
+    {
+     "name": "Slow, dead and aged stock",
+     "means": "Value by age band; unsellable ÷ available stock",
+     "who": "CFO",
+     "needs": "receipt_date, last_sale_date, cost"
+    },
+    {
+     "name": "Inventory accuracy",
+     "means": "How closely counted stock matches system stock",
+     "who": "CFO, COO",
+     "needs": "counted qty, system qty"
+    },
+    {
+     "name": "Fill rate",
+     "means": "Filled from stock ÷ demanded, by unit, line or order",
+     "who": "COO, CEO",
+     "needs": "qty_ordered, qty_shipped_first"
+    },
+    {
+     "name": "Shrinkage",
+     "means": "Book value − counted value",
+     "who": "CFO",
+     "needs": "stock ledger, count"
+    },
+    {
+     "name": "Carrying cost %",
+     "means": "(Service + risk + capital + storage cost) ÷ inventory value",
+     "who": "CFO",
+     "needs": "ledger, cost of capital"
+    },
+    {
+     "name": "Gross margin return on inventory (GMROI)",
+     "means": "Gross profit ÷ average inventory cost",
+     "who": "CFO, CEO",
+     "needs": "sales, cost of goods, inventory cost"
+    },
+    {
+     "name": "Demand forecast accuracy",
+     "means": "1 − (absolute error ÷ actual demand)",
+     "who": "COO",
+     "needs": "forecast, actual sales"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Slow or dead stock, by money tied up",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Shipping",
+   "now": [
+    {
+     "name": "Shipments past promised date",
+     "means": "Not delivered and the promised date has passed",
+     "who": "COO, CEO",
+     "needs": "promised_date, delivered_at, status",
+     "rule": "overdue"
+    },
+    {
+     "name": "Delayed inbound shipments",
+     "means": "Expected arrival later than required date, with orders affected",
+     "who": "COO",
+     "needs": "inbound: eta, required_date, PO",
+     "rule": "overdue"
+    },
+    {
+     "name": "Loads without a carrier",
+     "means": "Pickup is near and no carrier has accepted",
+     "who": "COO",
+     "needs": "tender: status, pickup_date",
+     "rule": "stuck"
+    },
+    {
+     "name": "No tracking update, lost or damaged",
+     "means": "Shipments silent for a set number of hours; value of open claims",
+     "who": "COO, CFO",
+     "needs": "tracking events, claims",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "On-time delivery",
+     "means": "Delivered on time ÷ all deliveries",
+     "who": "CEO, COO",
+     "needs": "promised_date, delivered_at"
+    },
+    {
+     "name": "On time, in full (OTIF)",
+     "means": "Quantity delivered by requested date ÷ quantity ordered",
+     "who": "CEO, COO",
+     "needs": "order qty, delivered qty, requested_date"
+    },
+    {
+     "name": "On-time pickup",
+     "means": "Shipments picked up on time ÷ all shipments",
+     "who": "COO",
+     "needs": "pickup_appointment, actual_pickup"
+    },
+    {
+     "name": "Freight cost per unit, shipment or order",
+     "means": "Freight cost ÷ units, shipments or orders",
+     "who": "CFO",
+     "needs": "freight invoice, units"
+    },
+    {
+     "name": "Freight cost % of sales",
+     "means": "Freight cost ÷ net sales",
+     "who": "CFO, CEO",
+     "needs": "ledger freight, net sales"
+    },
+    {
+     "name": "First-choice carrier acceptance",
+     "means": "Loads the primary carrier accepts first time ÷ loads offered",
+     "who": "Supply chain head",
+     "needs": "tender responses"
+    },
+    {
+     "name": "Extra-charge share",
+     "means": "Added fees such as detention ÷ total freight spend",
+     "who": "CFO",
+     "needs": "freight invoice lines by charge type"
+    },
+    {
+     "name": "Spot share and premium",
+     "means": "Share of loads at spot rates; spot price above contract price",
+     "who": "CFO",
+     "needs": "rate_type, rate"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Late, lost or damaged deliveries rising",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Point of sale",
+   "now": [
+    {
+     "name": "Cash differences",
+     "means": "Counted cash − expected cash, per session",
+     "who": "CFO",
+     "needs": "cash session: expected, counted",
+     "rule": "limit"
+    },
+    {
+     "name": "Registers not closed, stores not reporting",
+     "means": "Sessions open after closing time; no sales received",
+     "who": "COO, CFO",
+     "needs": "opened_at, closed_at, last_sync",
+     "rule": "overdue"
+    },
+    {
+     "name": "Unusual refunds, voids and discounts",
+     "means": "Cashier's rate well above the store norm",
+     "who": "CFO",
+     "needs": "transaction: type, staff_id, amount",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Net sales",
+     "means": "Sales less returns and discounts, against the same day last week",
+     "who": "CEO",
+     "needs": "order lines, returns, discounts"
+    },
+    {
+     "name": "Sales by store, and like-for-like growth",
+     "means": "Sales per location; growth for stores open over a year",
+     "who": "CEO, CFO",
+     "needs": "location_id, sales, open_date"
+    },
+    {
+     "name": "Average order value and items per order",
+     "means": "Sales ÷ orders; units ÷ orders",
+     "who": "CEO",
+     "needs": "order total, line qty"
+    },
+    {
+     "name": "Gross margin and markdown",
+     "means": "(Net sales − cost of goods) ÷ net sales; discounts ÷ gross sales",
+     "who": "CFO",
+     "needs": "price, cost, discount"
+    },
+    {
+     "name": "Sell-through",
+     "means": "Units sold ÷ (units sold + units still in stock)",
+     "who": "COO, CFO",
+     "needs": "units sold, on_hand, received"
+    },
+    {
+     "name": "Return rate",
+     "means": "Returned value ÷ sales",
+     "who": "CFO",
+     "needs": "returns, reason"
+    },
+    {
+     "name": "Sales per staff member or labour hour",
+     "means": "Sales credited ÷ staff, or ÷ hours worked",
+     "who": "COO",
+     "needs": "staff_id, sales, hours"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Unusual refunds rising",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Procurement",
+   "now": [
+    {
+     "name": "Late purchase orders",
+     "means": "Promised date passed and quantity still short",
+     "who": "COO, procurement head",
+     "needs": "po_lines: promised_date, received_qty",
+     "rule": "overdue"
+    },
+    {
+     "name": "Requisitions and POs awaiting approval",
+     "means": "Count, value and age",
+     "who": "Procurement head, CFO",
+     "needs": "requisitions, approvals",
+     "rule": "stuck"
+    },
+    {
+     "name": "Open commitments; received but not invoiced",
+     "means": "Value still on order; value received but not billed",
+     "who": "CFO, procurement head",
+     "needs": "po_lines: outstanding, received, invoiced",
+     "rule": "limit"
+    },
+    {
+     "name": "Contracts expiring or auto-renewing",
+     "means": "End or notice date within 30/60/90 days",
+     "who": "Procurement head",
+     "needs": "contracts: end_date, notice_days, value",
+     "rule": "overdue"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Spend by supplier and category",
+     "means": "Total purchases; share held by the top 10 suppliers",
+     "who": "Procurement head, CFO",
+     "needs": "ap_bills, po_lines, categories"
+    },
+    {
+     "name": "Cost savings and avoidance",
+     "means": "Original − actual cost; potential − actual cost",
+     "who": "Procurement head, CFO",
+     "needs": "baseline prices, contracts, POs"
+    },
+    {
+     "name": "Managed spend and off-contract spend",
+     "means": "Managed ÷ total spend; share bought outside contracts",
+     "who": "Procurement head",
+     "needs": "POs, contracts, non-PO invoices"
+    },
+    {
+     "name": "Supplier on time, in full",
+     "means": "Lines complete and on or before the requested date ÷ all lines",
+     "who": "COO, procurement head",
+     "needs": "requested_date, receipts"
+    },
+    {
+     "name": "Supplier defect rate",
+     "means": "Defective units ÷ units received",
+     "who": "COO",
+     "needs": "receipts, inspections, returns"
+    },
+    {
+     "name": "Purchase price variance",
+     "means": "(Actual price − standard price) × quantity",
+     "who": "CFO, procurement head",
+     "needs": "bills, item standard cost"
+    },
+    {
+     "name": "PO cycle time, cost per PO, supplier lead time",
+     "means": "Days requisition to PO; process cost ÷ POs; days order to receipt",
+     "who": "Procurement head",
+     "needs": "requisitions, POs, receipts"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Supplier prices increasing",
+     "bad": "up"
+    },
+    {
+     "name": "Suppliers delivering late more often",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Manufacturing",
+   "now": [
+    {
+     "name": "Late and at-risk production orders",
+     "means": "Past the required date, or scheduled to finish after it",
+     "who": "COO",
+     "needs": "production_orders: required, scheduled_end",
+     "rule": "overdue"
+    },
+    {
+     "name": "Orders blocked by missing materials",
+     "means": "Components out of stock or reserved elsewhere",
+     "who": "COO",
+     "needs": "bill of materials, stock, reservations",
+     "rule": "stuck"
+    },
+    {
+     "name": "Machines down and unplanned downtime",
+     "means": "Minutes unavailable, by cause",
+     "who": "COO",
+     "needs": "downtime logs, maintenance requests",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Overall equipment effectiveness (OEE)",
+     "means": "Availability × performance × quality",
+     "who": "COO",
+     "needs": "run time, planned time, ideal cycle, good count"
+    },
+    {
+     "name": "Production on time, in full",
+     "means": "Orders complete and on time ÷ completed orders",
+     "who": "COO, CEO",
+     "needs": "production_orders"
+    },
+    {
+     "name": "Defect rate",
+     "means": "Defective ÷ (good + defective); × 1,000,000 for parts per million",
+     "who": "COO",
+     "needs": "good_qty, error_qty"
+    },
+    {
+     "name": "Scrap and rework cost",
+     "means": "Scrap quantity × unit cost, plus rework labour",
+     "who": "COO, CFO",
+     "needs": "scrap transactions, item cost"
+    },
+    {
+     "name": "Production cost variance",
+     "means": "Estimated − actual cost; ÷ estimated for %",
+     "who": "CFO, COO",
+     "needs": "production cost calculation"
+    },
+    {
+     "name": "Output against plan; capacity used",
+     "means": "Actual ÷ planned units; hours used ÷ hours available",
+     "who": "COO, CEO",
+     "needs": "production_orders, work-centre calendars"
+    },
+    {
+     "name": "Production lead time; work in progress value",
+     "means": "End date − start date, planned and actual; cost in unfinished orders",
+     "who": "COO, CFO",
+     "needs": "production_orders, work-in-progress ledger"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Machine downtime rising",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "HR and payroll",
+   "now": [
+    {
+     "name": "Payroll due and not released",
+     "means": "Next pay date, cash needed, unapproved batches or time",
+     "who": "CFO, HR head",
+     "needs": "payroll_batches, timesheets",
+     "rule": "overdue"
+    },
+    {
+     "name": "Expiring visas, permits and certifications",
+     "means": "Documents expiring within the chosen window",
+     "who": "HR head",
+     "needs": "employee_documents: expiry_date",
+     "rule": "limit"
+    },
+    {
+     "name": "Open positions and overdue vacancies",
+     "means": "Open against filled positions; days open",
+     "who": "HR head, COO",
+     "needs": "positions, requisitions",
+     "rule": "overdue"
+    },
+    {
+     "name": "Reviews and leave requests pending",
+     "means": "Count and age of overdue items",
+     "who": "HR head",
+     "needs": "reviews, leave_requests",
+     "rule": "stuck"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Headcount and full-time equivalents",
+     "means": "Active employees by department, against plan and last year",
+     "who": "CEO, HR head, CFO",
+     "needs": "employees, positions"
+    },
+    {
+     "name": "Total workforce cost and % of revenue",
+     "means": "Pay + employer taxes + benefits; that ÷ revenue",
+     "who": "CFO, CEO",
+     "needs": "payroll, benefits, ledger"
+    },
+    {
+     "name": "Staff turnover",
+     "means": "Leavers ÷ average headcount × 100; total, voluntary and first-year",
+     "who": "HR head, CEO",
+     "needs": "terminations: date, reason; headcount"
+    },
+    {
+     "name": "Time to fill and cost per hire",
+     "means": "Days from opening to accepted offer; hiring cost ÷ hires",
+     "who": "HR head",
+     "needs": "requisitions, offers, recruiting spend"
+    },
+    {
+     "name": "Absence rate and overtime",
+     "means": "Days absent ÷ days scheduled; overtime ÷ total hours",
+     "who": "COO, HR head",
+     "needs": "attendance, leave, timesheets"
+    },
+    {
+     "name": "Revenue per employee",
+     "means": "Revenue ÷ employees",
+     "who": "CEO, CFO",
+     "needs": "ledger revenue, headcount"
+    }
+   ],
+   "worse": []
+  },
+  {
+   "name": "Marketing",
+   "now": [
+    {
+     "name": "Campaign problems",
+     "means": "Rejected or stopped ads, broken tracking, spend with no conversions, sudden drops",
+     "who": "CMO",
+     "needs": "ad status, event counts",
+     "rule": "limit"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Revenue or pipeline credited to marketing",
+     "means": "Sales credited under a stated attribution rule",
+     "who": "CMO, CEO",
+     "needs": "campaign, touchpoints, orders or deals"
+    },
+    {
+     "name": "Marketing return on investment",
+     "means": "(Added profit − marketing cost) ÷ marketing cost",
+     "who": "CFO, CMO",
+     "needs": "spend, margin"
+    },
+    {
+     "name": "Customer acquisition cost (CAC)",
+     "means": "(Sales + marketing cost) ÷ new customers",
+     "who": "CFO, CMO",
+     "needs": "ad spend, payroll, tools, new customers"
+    },
+    {
+     "name": "Lifetime value to CAC, and payback",
+     "means": "Lifetime value ÷ CAC. Payback months = sales and marketing cost ÷ (new customer annual recurring revenue × gross margin) × 12",
+     "who": "CFO, CEO",
+     "needs": "acquisition cost, margin, retention"
+    },
+    {
+     "name": "Return on ad spend (ROAS)",
+     "means": "Revenue ÷ ad cost",
+     "who": "CMO",
+     "needs": "ad cost, revenue"
+    },
+    {
+     "name": "Spend against budget; marketing % of revenue",
+     "means": "Actual ÷ plan; marketing spend ÷ revenue. Urgent if overspending",
+     "who": "CFO, CMO",
+     "needs": "ad platforms, ledger"
+    },
+    {
+     "name": "Traffic and engagement by channel",
+     "means": "Engaged sessions ÷ sessions",
+     "who": "CMO",
+     "needs": "sessions, channel"
+    },
+    {
+     "name": "Key event rate and cost per key event",
+     "means": "Sessions with a key event ÷ sessions; ad cost ÷ key events",
+     "who": "CMO",
+     "needs": "events, ad cost"
+    },
+    {
+     "name": "Lead volume and lead quality",
+     "means": "Sales-qualified leads ÷ marketing-qualified leads, and days between",
+     "who": "CMO, sales head",
+     "needs": "lifecycle stage dates"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Ads spending without sales",
+     "bad": "up"
+    },
+    {
+     "name": "Rising cost to win a customer",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Customer support",
+   "now": [
+    {
+     "name": "Missed and nearly missed service targets (SLA)",
+     "means": "Tickets past a promised reply or resolution time, or close to it; rate met = met ÷ (met + missed)",
+     "who": "COO, CEO",
+     "needs": "SLA policy, SLA events",
+     "rule": "overdue"
+    },
+    {
+     "name": "Unsolved ticket backlog",
+     "means": "Tickets not solved or closed, by age and priority",
+     "who": "COO",
+     "needs": "ticket: status, created_at",
+     "rule": "stuck"
+    },
+    {
+     "name": "Unassigned and unanswered tickets",
+     "means": "No owner; no agent reply yet",
+     "who": "COO",
+     "needs": "assignee_id, reply count",
+     "rule": "stuck"
+    }
+   ],
+   "trends": [
+    {
+     "name": "First reply time",
+     "means": "Ticket creation to first public agent reply",
+     "who": "COO",
+     "needs": "created_at, first comment"
+    },
+    {
+     "name": "Full resolution time",
+     "means": "Ticket creation to its latest resolution",
+     "who": "COO",
+     "needs": "created_at, solved_at"
+    },
+    {
+     "name": "Customer satisfaction (CSAT)",
+     "means": "Good ratings ÷ rated tickets; show the response rate too",
+     "who": "CEO, CMO",
+     "needs": "satisfaction_rating"
+    },
+    {
+     "name": "One-touch and reopen rates",
+     "means": "Solved with fewer than two agent replies ÷ solved; reopened ÷ solved",
+     "who": "COO",
+     "needs": "reply count, reopens"
+    },
+    {
+     "name": "Ticket volume, reasons, tickets per 100 orders",
+     "means": "Tickets created, by reason; tickets ÷ orders × 100",
+     "who": "CEO, COO",
+     "needs": "created_at, tags, orders"
+    },
+    {
+     "name": "Cost per ticket",
+     "means": "Support cost ÷ solved tickets",
+     "who": "CFO",
+     "needs": "payroll, tools, solved count"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Growing backlog",
+     "bad": "up"
+    }
+   ]
+  },
+  {
+   "name": "Projects",
+   "now": [
+    {
+     "name": "Overdue and at-risk projects",
+     "means": "Open projects past, or close to, their end date",
+     "who": "COO, CEO",
+     "needs": "projects: end_date, status; milestones",
+     "rule": "overdue"
+    },
+    {
+     "name": "Unapproved time and unbilled work",
+     "means": "Hours not approved; billable value − invoiced value",
+     "who": "CFO",
+     "needs": "timesheets, project ledger, invoices",
+     "rule": "stuck"
+    }
+   ],
+   "trends": [
+    {
+     "name": "Project cost against budget",
+     "means": "Actual − budget cost; ÷ budget for %. Urgent if over the limit",
+     "who": "COO, CFO",
+     "needs": "project ledger, budget lines"
+    },
+    {
+     "name": "Project margin",
+     "means": "(Revenue − cost) ÷ revenue",
+     "who": "CFO, CEO",
+     "needs": "project ledger, invoices"
+    },
+    {
+     "name": "Billable utilisation",
+     "means": "Billable hours ÷ available hours",
+     "who": "COO",
+     "needs": "timesheets, capacity calendar"
+    },
+    {
+     "name": "Cost and schedule performance",
+     "means": "Earned value ÷ actual cost; earned value ÷ planned value",
+     "who": "COO",
+     "needs": "tasks: planned, actual, % complete"
+    },
+    {
+     "name": "Work backlog",
+     "means": "Budgeted hours or contract value left on open projects",
+     "who": "CEO, COO",
+     "needs": "projects, contracts, budgets"
+    }
+   ],
+   "worse": [
+    {
+     "name": "Projects going over budget",
+     "bad": "up"
+    }
+   ]
+  }
+ ],
+ "across": [
+  {
+   "name": "Order-to-cash time",
+   "means": "Days from order receipt to cash collected",
+   "needs": "CRM or store, ERP, warehouse, carrier, payments"
+  },
+  {
+   "name": "Cash conversion cycle",
+   "means": "DIO + DSO − DPO",
+   "needs": "ERP, inventory, warehouse receipts"
+  },
+  {
+   "name": "Customer profitability",
+   "means": "Revenue − product cost − cost to serve",
+   "needs": "CRM, store, ERP, warehouse, support, freight"
+  },
+  {
+   "name": "Lifetime value to CAC",
+   "means": "Lifetime value ÷ (sales and marketing cost ÷ new customers)",
+   "needs": "CRM, store, ERP, ad platforms"
+  },
+  {
+   "name": "Perfect order",
+   "means": "On time × complete × undamaged × correct documents",
+   "needs": "Store, ERP, warehouse, inventory, carrier, CRM claims"
+  },
+  {
+   "name": "Contribution margin per order",
+   "means": "As defined under E-commerce",
+   "needs": "Store, ERP, warehouse, ads, carrier, payments"
+  },
+  {
+   "name": "Forecast accuracy, sales to cash",
+   "means": "1 − (absolute error ÷ actual)",
+   "needs": "CRM, store, ERP, inventory plan"
+  },
+  {
+   "name": "Revenue at risk from stock",
+   "means": "Value of open orders and deals that stock cannot cover",
+   "needs": "CRM, store, ERP, inventory, warehouse"
+  }
+ ],
+ "definitions": [
+  {
+   "term": "Net sales",
+   "use": "Net sales for performance; total only to reconcile billing"
+  },
+  {
+   "term": "Conversion rate",
+   "use": "Purchases ÷ sessions"
+  },
+  {
+   "term": "CAC",
+   "use": "Full cost; label any ad-only version"
+  },
+  {
+   "term": "Win rate",
+   "use": "Pick one rule and keep it"
+  },
+  {
+   "term": "Retention",
+   "use": "Show gross beside net"
+  },
+  {
+   "term": "DSO",
+   "use": "Count-back for monthly control"
+  },
+  {
+   "term": "DPO",
+   "use": "Cost of goods, average balance"
+  },
+  {
+   "term": "EBITDA",
+   "use": "Call it \"adjusted\" when it is"
+  },
+  {
+   "term": "Inventory turnover",
+   "use": "Cost of goods; sales inflates the result"
+  },
+  {
+   "term": "Days of inventory",
+   "use": "Show both under different names"
+  },
+  {
+   "term": "Sell-through",
+   "use": "The first; the second can exceed 100%"
+  },
+  {
+   "term": "Fill rate",
+   "use": "Shipped ÷ ordered; state the level"
+  },
+  {
+   "term": "OTIF",
+   "use": "Requested date, by quantity"
+  },
+  {
+   "term": "Perfect order",
+   "use": "Four, to match APQC"
+  },
+  {
+   "term": "Inventory accuracy",
+   "use": "Avoid the last: overs and shorts cancel out"
+  },
+  {
+   "term": "Staff turnover",
+   "use": "Average headcount"
+  },
+  {
+   "term": "Cost variance",
+   "use": "Show unfavourable the same way everywhere"
+  }
+ ]
+}

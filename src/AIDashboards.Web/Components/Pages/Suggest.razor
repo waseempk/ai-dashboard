@@ -1,0 +1,449 @@
+@page "/suggest"
+@attribute [Authorize(Roles = "Admin,Editor")]
+@using AIDashboards.Ai
+@using AIDashboards.Core
+@using AIDashboards.Db
+@inject ReviewService Reviews
+@inject AiSettingsService Settings
+@inject ConnectionService Connections
+@inject NavigationManager Navigation
+@inject ICurrentUser Current
+@implements IDisposable
+
+<PageTitle>Suggest cards</PageTitle>
+
+<PageHead Title="Suggest cards">
+    <Lead>Tell the app what your business is, step by step. You correct it, then it builds the cards.</Lead>
+</PageHead>
+
+<DatabasePicker />
+
+@if (_problem is not null)
+{
+    <section class="panel empty">
+        <p>@_problem.Value.Text</p>
+        @if (_problem.Value.Link is { } link)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="@link">@_problem.Value.Action</MudButton>
+        }
+    </section>
+}
+else if (!_ready)
+{
+    <MudProgressLinear Indeterminate="true" aria-label="Loading" />
+}
+else
+{
+    @if (_admin)
+    {
+        <ol class="steps">
+            @for (var i = 0; i < Names.Length; i++)
+            {
+                var number = i + 1;
+                <li class="@(number == _step ? "on" : number < _step ? "done" : null)" aria-current="@(number == _step ? "step" : null)">
+                    <button type="button" disabled="@(number >= _step || _running is not null)" @onclick="() => GoAsync(number)">
+                        @number. @Names[i]
+                    </button>
+                </li>
+            }
+        </ol>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+    }
+    @if (_running is not null)
+    {
+        <section class="panel narrow">
+            <p>@_working</p>
+            @if (_progress.Count > 0)
+            {
+                <ul class="progress-steps" aria-live="polite">
+                    @foreach (var (step, progress) in _progress.OrderBy(p => p.Key))
+                    {
+                        <li class="@progress.State.ToString().ToLowerInvariant()">
+                            <span aria-hidden="true">@Mark(progress.State)</span>
+                            @StepName(step)
+                            @if (step == SuggestStep.Test && progress is { State: StepState.Running, Total: > 0 })
+                            {
+                                <span class="muted">@progress.Number of @progress.Total: @progress.Card</span>
+                            }
+                            @if (step is SuggestStep.Review or SuggestStep.Correct && progress.State == StepState.Running)
+                            {
+                                <span class="muted">skipped if it takes more than @CardSuggester.ReviewLimit.TotalMinutes minutes</span>
+                            }
+                            <span class="sr">@progress.State.ToString().ToLowerInvariant()</span>
+                        </li>
+                    }
+                </ul>
+            }
+            <MudProgressLinear Indeterminate="true" Class="my-3" aria-label="Working" />
+            <MudButton Variant="Variant.Outlined" OnClick="() => _running.Cancel()">Cancel</MudButton>
+        </section>
+    }
+    else if (_step == 1)
+    {
+        <section class="panel narrow">
+            @if (_profile is null)
+            {
+                <h2>What kind of system is this?</h2>
+                <p>The AI reads the table and column names and says what it thinks. No rows are sent.</p>
+                @if (_understand is not null)
+                {
+                    <details>
+                        <summary>See the table and column names that are sent</summary>
+                        <SentData Message="@_understand.User" />
+                    </details>
+                }
+                <div class="actions">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="UnderstandAsync">
+                        Identify my system
+                    </MudButton>
+                </div>
+            }
+            else
+            {
+                <h2>This looks like: @_profile.SystemType</h2>
+                <p>@_profile.Summary</p>
+                <MudTextField @bind-Value="_profile.SystemType" Label="Kind of system (change it if it is wrong)"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="80" />
+                <h3>What to check for</h3>
+                <p>
+                    The app has a checklist of what managers watch in each kind of system. Tick the ones that apply.
+                    The AI also adds anything else it finds in your data.
+                </p>
+                <ul class="checks">
+                    @foreach (var area in Catalogue.Names)
+                    {
+                        <li>
+                            <label>
+                                <input type="checkbox" checked="@_profile.Areas.Contains(area)"
+                                       @onchange="e => SetArea(area, e.Value is true)" /> @area
+                            </label>
+                        </li>
+                    }
+                </ul>
+                <div class="actions">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => GoAsync(2)">That is right</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="UnderstandAsync">Read the database again</MudButton>
+                </div>
+            }
+        </section>
+    }
+    else if (_step == 2)
+    {
+        <section class="panel">
+            <h2>What your business keeps track of</h2>
+            <p>Untick what you do not want cards about. Add anything that is missing. Tables these point to are included too.</p>
+            <table class="grid">
+                <thead><tr><th>Use</th><th>Name</th><th>What it is</th><th>Held in</th></tr></thead>
+                <tbody>
+                    @foreach (var entity in _profile!.Entities)
+                    {
+                        <tr>
+                            <td><input type="checkbox" @bind="entity.Use" aria-label="@($"Use {entity.Name}")" /></td>
+                            <td>@entity.Name</td>
+                            <td>@entity.Description</td>
+                            <td>@string.Join(", ", entity.Tables)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <h3>Add one</h3>
+            <div class="fields">
+                <MudTextField @bind-Value="_newName" Label="What you call it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" />
+                <MudAutocomplete T="string" @bind-Value="_newTable" SearchFunc="SearchTables" Label="The table that holds it"
+                                 Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
+            </div>
+            <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddEntity"
+                       Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
+            <div class="actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmEntitiesAsync"
+                           Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm and check the links</MudButton>
+            </div>
+        </section>
+    }
+    else if (_step == 3)
+    {
+        <section class="panel">
+            <h2>How they connect</h2>
+            <p>Cards are built on these links. Untick anything that looks wrong.</p>
+            <LinksEditor @ref="_links" ChosenOnly="true" />
+            <div class="actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">Confirm links</MudButton>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="panel narrow">
+            <h2>What should your dashboard show?</h2>
+            @foreach (var goal in _goals)
+            {
+                <label class="goal">
+                    <input type="checkbox" @bind="goal.Use" />
+                    <span><strong>@goal.Title</strong><br /><span class="muted">@goal.Description</span></span>
+                </label>
+            }
+            <MudTextField @bind-Value="_note" Label="Anything else? (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Lines="2" MaxLength="500" Class="mt-3" />
+
+            @if (_admin && _screen is { Names.Count: > 0 })
+            {
+                <div class="box">
+                    <p>
+                        With these status names the AI can tell what is unpaid or waiting, and you only approve its
+                        choices. Without them it has to ask you.
+                    </p>
+                    <ul>
+                        @foreach (var line in _screen.Names)
+                        {
+                            <li>@line</li>
+                        }
+                    </ul>
+                </div>
+            }
+            <p class="muted">Two AI analysts propose cards and a reviewer checks them: three AI requests. No rows are sent.</p>
+            <div class="actions">
+                @{
+                    var nothing = !_goals.Any(g => g.Use) && string.IsNullOrWhiteSpace(_note);
+                }
+                @if (_admin && _screen is { Names.Count: > 0 })
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Disabled="nothing"
+                               OnClick="() => BuildAsync(true)">Build my cards with status names</MudButton>
+                    <MudButton Variant="Variant.Outlined" Disabled="nothing" OnClick="() => BuildAsync(false)">Build without them</MudButton>
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Disabled="nothing"
+                               OnClick="() => BuildAsync(false)">Build my cards</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/confirm">Cards waiting</MudButton>
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private static readonly string[] Names = ["Your system", "What you track", "Links", "What to show"];
+
+    private BusinessProfile? _profile;
+    private AiRequest? _understand;
+    private SuggestScreen? _screen;
+    private DatabaseStructure? _structure;
+    private List<BusinessGoal> _goals = [];
+    private LinksEditor? _links;
+    private (string Text, string? Link, string? Action)? _problem;
+    private string? _error, _working, _note, _newName, _newTable;
+    private CancellationTokenSource? _running;
+    private bool _admin, _ready;
+    private int _step = 1;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _admin = (await Current.GetAsync()).IsAdmin;
+        if (await Connections.CurrentAsync() is null or { DbType: "sqlite" })
+            _problem = ("Connect your own database first.", _admin ? "/connect" : null, "Connect");
+        else if (!(await Settings.GetAsync()).HasKey)
+            _problem = (_admin ? "Add your AI key to get suggestions." : "An administrator needs to add the AI key first.",
+                _admin ? "/ai" : null, "AI settings");
+        else if (await Connections.LatestAnalysisAsync() is null && !_admin)
+            _problem = ("An administrator needs to set up this database first.", null, null);
+        else
+            await StartAsync();
+        StateHasChanged();
+    }
+
+    private async Task StartAsync()
+    {
+        if (await Connections.LatestAnalysisAsync() is null)
+        {
+            _ready = true;
+            await RunAsync("Studying your database on this computer. Nothing is sent.", StudyAsync);
+            if (_error is not null) return;
+        }
+        try
+        {
+            _profile = await Connections.ProfileAsync();
+            // A system identified before there were checklists gets them from its kind.
+            if (_profile is { Areas.Count: 0 }) _profile.Areas = Catalogue.Guess(_profile.SystemType);
+            // Editors use what the administrator set up and choose only what to see.
+            if (!_admin) await GoAsync(4);
+            else if (_profile is null) _understand = await Reviews.PrepareUnderstandAsync();
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        _ready = true;
+    }
+
+    private Task StudyAsync(CancellationToken cancel) =>
+        Connections.AnalyseAsync(null, new Progress<AnalysisProgress>(), cancel);
+
+    private async Task GoAsync(int step)
+    {
+        _error = null;
+        try
+        {
+            if (step == 2) _structure = await Connections.StructureAsync();
+            if (step == 4)
+            {
+                _goals = _profile?.Goals is { Count: > 0 } goals ? goals :
+                [
+                    new("Things that need attention", "What is overdue, waiting or running low.") { Use = true },
+                    new("Sales and money trends", "How sales and payments move month by month.") { Use = true },
+                    new("Best customers and products", "Who and what brings in the most.") { Use = true },
+                ];
+                _note = _profile?.Note;
+                _screen = await Reviews.PrepareAsync(offerValues: true);
+            }
+            _step = step;
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+    }
+
+    private Task UnderstandAsync() => RunAsync("The AI is reading your table and column names.", async cancel =>
+    {
+        _profile = await Reviews.UnderstandAsync(cancel);
+        await Connections.SaveProfileAsync(_profile);
+    });
+
+    private void SetArea(string area, bool on)
+    {
+        _profile!.Areas.Remove(area);
+        if (on) _profile.Areas.Add(area);
+    }
+
+    private Task<IEnumerable<string>> SearchTables(string? text, CancellationToken cancel) =>
+        Task.FromResult(_structure!.Tables.Select(t => t.Name)
+            .Where(x => string.IsNullOrWhiteSpace(text) || x.Contains(text, StringComparison.OrdinalIgnoreCase)));
+
+    private void AddEntity()
+    {
+        _profile!.Entities.Add(new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]));
+        (_newName, _newTable) = (null, null);
+    }
+
+    // The chosen things decide which tables are studied, and so which links are offered.
+    private Task ConfirmEntitiesAsync() => RunAsync("Studying those tables and finding how they connect. Nothing is sent.", async cancel =>
+    {
+        await Connections.SaveProfileAsync(_profile!);
+        var wanted = _profile!.Entities.Where(e => e.Use).SelectMany(e => e.Tables).ToHashSet();
+        // Tables they point to, such as the products on an order and then their categories, are needed to
+        // name and total them. A card can follow links this far.
+        if (await Connections.LatestAnalysisAsync() is { } analysis)
+        {
+            var links = await Connections.LinksAsync(analysis.Result.Links);
+            for (var step = 0; step < CardValidator.MaximumSteps; step++)
+                wanted.UnionWith(links.Where(l => wanted.Contains(l.FromTable)).Select(l => l.ToTable).ToList());
+        }
+        var others = _structure!.Tables.Select(t => t.Name).Where(n => !wanted.Contains(n)).ToHashSet();
+        await Connections.AnalyseAsync(new TableChoices(wanted, others), new Progress<AnalysisProgress>(), cancel);
+        _step = 3;
+    });
+
+    private async Task ConfirmLinksAsync()
+    {
+        await _links!.ConfirmAsync();
+        await GoAsync(4);
+    }
+
+    private Task BuildAsync(bool shareNames) => RunAsync("Building your cards. This can take a few minutes.",
+        async cancel =>
+        {
+            // The correcting step is listed only if it turns out to be needed.
+            foreach (var step in new[] { SuggestStep.Prepare, SuggestStep.Attention, SuggestStep.Trends, SuggestStep.Review, SuggestStep.Test })
+                _progress[step] = new(step, step == SuggestStep.Prepare ? StepState.Running : StepState.Waiting);
+            var progress = new Progress<SuggestProgress>(Show);
+            // Sending status names and keeping the profile are the administrator's choices.
+            if (_admin)
+            {
+                await Connections.ShareValuesAsync(shareNames);
+                if (_profile is not null)
+                {
+                    _profile.Goals = _goals;
+                    _profile.Note = _note ?? "";
+                    await Connections.SaveProfileAsync(_profile);
+                }
+            }
+            await Reviews.SuggestAsync(cancel, business: Business(), checklist: Catalogue.Checklist(_profile?.Areas ?? []),
+                progress: progress);
+            Navigation.NavigateTo("/confirm");
+        });
+
+    private readonly Dictionary<SuggestStep, SuggestProgress> _progress = [];
+
+    private void Show(SuggestProgress progress)
+    {
+        // A report can arrive after the page has moved on.
+        if (_running is null) return;
+        if (_progress.GetValueOrDefault(SuggestStep.Prepare) is { State: StepState.Running })
+            _progress[SuggestStep.Prepare] = new(SuggestStep.Prepare, StepState.Done);
+        _progress[progress.Step] = progress;
+        StateHasChanged();
+    }
+
+    private static string StepName(SuggestStep step) => step switch
+    {
+        SuggestStep.Prepare => "Getting your database details ready",
+        SuggestStep.Attention => "Finding what needs attention",
+        SuggestStep.Trends => "Finding trends",
+        SuggestStep.Review => "A second AI is checking the cards",
+        SuggestStep.Test => "Testing each card on your database",
+        _ => "Correcting cards that had problems",
+    };
+
+    private static string Mark(StepState state) => state switch
+    {
+        StepState.Done => "✓",
+        StepState.Running => "●",
+        StepState.Skipped => "–",
+        _ => "○",
+    };
+
+    private string Business() => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        system = _profile?.SystemType ?? "",
+        tracks = _profile?.Entities.Where(e => e.Use).Select(e => e.Name) ?? [],
+        wantsToSee = _goals.Where(g => g.Use).Select(g => $"{g.Title}: {g.Description}"),
+        ownerNote = _note ?? "",
+    });
+
+    private async Task RunAsync(string working, Func<CancellationToken, Task> work)
+    {
+        if (_running is not null) return;
+        _error = null;
+        _progress.Clear();
+        _working = working;
+        using var running = _running = new CancellationTokenSource();
+        StateHasChanged();
+        try
+        {
+            await work(running.Token);
+        }
+        catch (Exception) when (running.IsCancellationRequested)
+        {
+            _error = "Cancelled.";
+        }
+        catch (AiException error)
+        {
+            _error = error.Message;
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        finally
+        {
+            _running = null;
+        }
+    }
+
+    public void Dispose() => _running?.Cancel();
+}

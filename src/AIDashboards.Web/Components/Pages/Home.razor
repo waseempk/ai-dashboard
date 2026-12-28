@@ -1,0 +1,627 @@
+@page "/"
+@attribute [Authorize]
+@inject DashboardService Dashboard
+@inject ConnectionService Connections
+@inject ReviewService Reviews
+@inject NavigationManager Navigation
+@inject ICurrentUser Current
+@implements IDisposable
+@using AIDashboards.Data
+
+<PageTitle>What needs attention</PageTitle>
+
+@if (_cards is null)
+{
+    <MudProgressCircular Indeterminate="true" Color="Color.Primary" aria-label="Loading" />
+}
+else if (_cards.Count == 0 && _me is { IsAdmin: false })
+{
+    <section class="panel empty">
+        <h1>Nothing on your dashboard yet</h1>
+        @if (_me.CanEdit)
+        {
+            <p>Describe a card, or ask what your data supports. Cards others share with you appear here too.</p>
+            <div class="actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/add">Add a card</MudButton>
+            </div>
+        }
+        else
+        {
+            <p>Cards that others share with you appear here.</p>
+        }
+    </section>
+}
+else if (_cards.Count == 0 && _connection is { DbType: not "sqlite" } connected)
+{
+    <section class="panel empty">
+        <h1>@connected.Name is connected</h1>
+        @if (connected.CanWrite)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">This login can change your data. A read-only login is much safer.</MudAlert>
+        }
+        <p>The AI can suggest cards from the names of your tables and columns. Nothing appears here until you confirm it.</p>
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suggest">Set up my cards</MudButton>
+        </div>
+    </section>
+}
+else if (_cards.Count == 0)
+{
+    <section class="panel empty">
+        <h1>See what needs attention today</h1>
+        <p>Look around with a made-up business first. No database or AI key is needed.</p>
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="UseSampleAsync" Disabled="_busy">
+                @(_busy ? "Preparing…" : "Try with sample data")
+            </MudButton>
+            <MudButton Variant="Variant.Outlined" Href="/connect">Connect your database</MudButton>
+        </div>
+    </section>
+}
+else
+{
+    var attention = _cards.Where(c => c.Definition.Category != CardCategory.Insight).ToList();
+    var waiting = attention.Where(c => c.Status != ResultStatus.Ok || c.State == CardState.CheckMe ||
+        c.Result is null || c.Result.NeedsAttention()).ToList();
+    var clear = attention.Except(waiting).ToList();
+    var updated = _cards.Max(c => c.RefreshedUtc);
+
+    <PageHead Title="@Headline(waiting.Count)">
+        <Lead>@(_range is null ? $"As of today. Updated {Time(updated)}" : $"Showing {DatePeriods.Describe(_range)}")</Lead>
+        <Actions>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.DragIndicator" OnClick="ToggleArrange">
+                @(_arranging ? "Done arranging" : "Arrange")
+            </MudButton>
+            @if (_me is { IsAdmin: true })
+            {
+            <MudSelect T="int" Value="_minutes" ValueChanged="SetMinutesAsync" Label="Refresh" Variant="Variant.Outlined"
+                       Margin="Margin.Dense" Style="width:11rem">
+                <MudSelectItem T="int" Value="0">When I ask</MudSelectItem>
+                <MudSelectItem T="int" Value="15">Every 15 minutes</MudSelectItem>
+                <MudSelectItem T="int" Value="60">Every hour</MudSelectItem>
+                <MudSelectItem T="int" Value="1440">Once a day</MudSelectItem>
+            </MudSelect>
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="RefreshAsync" Disabled="_busy"
+                       StartIcon="@Icons.Material.Filled.Refresh">@(_busy ? "Refreshing…" : "Refresh now")</MudButton>
+        </Actions>
+    </PageHead>
+
+    <DateFilter Period="@_period" From="_from" To="_to" Changed="SetDatesAsync" />
+
+    @if (_arranging)
+    {
+        @Arrange()
+    }
+    else
+    {
+        var kinds = waiting.GroupBy(c => c.Definition.Category).OrderBy(g => g.Key).ToList();
+        // A chosen kind that has emptied since is forgotten.
+        if (_kind is { } chosen && kinds.All(g => g.Key != chosen)) _kind = null;
+        var lead = _kind is null ? waiting.FirstOrDefault(c => c.Status == ResultStatus.Ok && c.Result is not null &&
+            c.State != CardState.CheckMe && Groups().First().Cards.Contains(c)) : null;
+        @if (kinds.Count > 1)
+        {
+            <div class="kind-filter" role="group" aria-label="Show one kind of card">
+                <button type="button" class="@(_kind is null ? "on" : null)" aria-pressed="@(_kind is null ? "true" : "false")"
+                        @onclick="() => _kind = null"><strong>@waiting.Count</strong> Everything</button>
+                @foreach (var kind in kinds)
+                {
+                    <button type="button" class="@KindTone(kind.Key) @(_kind == kind.Key ? "on" : null)" aria-pressed="@(_kind == kind.Key ? "true" : "false")"
+                            @onclick="() => _kind = kind.Key">
+                        <MudIcon Icon="@KindIcon(kind.Key)" /><strong>@kind.Count()</strong> @Display.Kind(kind.Key)
+                    </button>
+                }
+            </div>
+        }
+        @foreach (var group in Groups())
+        {
+            // The owner's own order when there is one, otherwise as loaded: most money at risk, then oldest.
+            var ordered = group.Cards.Where(attention.Contains).OrderBy(c => c.SortOrder)
+                .ThenBy(c => clear.Contains(c)).ToList();
+            // Watched numbers that are within their limits stay out of the list.
+            var steady = ordered.Where(c => c.Definition.Watch is not null && clear.Contains(c)).ToList();
+            ordered = ordered.Except(steady).Where(c => _kind is null || c.Definition.Category == _kind).ToList();
+            // The most pressing card comes first and is the large one.
+            if (lead is not null && ordered.Remove(lead)) ordered.Insert(0, lead);
+            // Only the first few are shown; a card with a problem of its own is never folded away.
+            var open = _expanded.Contains(group.Name);
+            var top = ordered.Where(c => !clear.Contains(c)).Take(Shown).ToList();
+            var here = open ? ordered : ordered.Where(c => top.Contains(c) || clear.Contains(c) ||
+                c.Status != ResultStatus.Ok || c.State == CardState.CheckMe).ToList();
+            var insights = _kind is null ? group.Cards.Where(c => c.Definition.Category == CardCategory.Insight).ToList() : [];
+            @if (group.Name.Length > 0)
+            {
+                <h2 class="section-title">@group.Name</h2>
+            }
+            else if (_sections.Count > 0)
+            {
+                <h2 class="section-title">Not in a section</h2>
+            }
+    @if (here.Count > 0)
+    {
+        <ul class="board">
+            @foreach (var card in here)
+            {
+                var broken = card.Status == ResultStatus.NeedsFix || card.Result is null;
+                var done = clear.Contains(card);
+                var money = card.Definition.Watch is null ? card.Definition.MoneyMeasure() : null;
+                var items = card.Definition.Noun.ToLowerInvariant();
+                <li @key="card.Id" class="kpi @Tone(card, done) @(card == lead ? "lead" : null) @(_explain == card.Id ? "wide" : null)">
+                    <a class="kpi-main" href="@CardLink(card)">
+                        <span class="kpi-head">
+                            <span class="kpi-icon" aria-hidden="true"><MudIcon Icon="@KindIcon(card.Definition.Category)" /></span>
+                            <span class="kpi-kind">@Display.Kind(card.Definition.Category)</span>
+                            @if (!done && !broken && card.Definition.Watch is null && Display.OldestAge(card.Result!, DashboardService.Today()) is { } age)
+                            {
+                                <span class="kpi-age">@age</span>
+                            }
+                        </span>
+                        <span class="kpi-title">@card.Definition.Title</span>
+                        @if (Origin(card) is { Length: > 0 } origin)
+                        {
+                            <span class="origin">@origin</span>
+                        }
+                        @if (broken)
+                        {
+                            <span class="kpi-sub">@((card.Status == ResultStatus.NeedsFix ? "Needs fix. " : "Not updated. ") + card.Message)</span>
+                        }
+                        else if (done)
+                        {
+                            <span class="kpi-figures"><span class="figure">@(card.InRange == true ? "None" : "All clear")</span></span>
+                        }
+                        else if (card.Definition.Watch is { } watch)
+                        {
+                            <span class="kpi-figures"><span class="figure">@(watch.Bad == "up" ? "▲ Rising" : "▼ Falling")</span></span>
+                            @foreach (var change in card.Result!.Changes?.Where(c => c.Worse) ?? [])
+                            {
+                                var months = card.Result.Series.Where(p => p.Currency == change.Currency).ToList();
+                                var most = months.Select(p => Math.Abs(p.Value)).DefaultIfEmpty().Max();
+                                <span class="kpi-sub">@Display.Describe(card.Definition, change)</span>
+                                <span class="kpi-bars" aria-hidden="true">
+                                    @foreach (var month in months)
+                                    {
+                                        <span style="height:@((most == 0 ? 0 : (int)(Math.Abs(month.Value) / most * 100)))%"></span>
+                                    }
+                                </span>
+                            }
+                        }
+                        else
+                        {
+                            <span class="kpi-figures" style="@(card.Status == ResultStatus.Failed ? "opacity:.5" : null)">
+                                @if (money is not null)
+                                {
+                                    @foreach (var row in card.Result!.Summary)
+                                    {
+                                        <span class="figure">
+                                            @if (row.Currency is not null)
+                                            {
+                                                <small>@row.Currency</small>
+                                            }
+                                            @((row.Measures.GetValueOrDefault(money.Name) ?? 0).ToString("N2", System.Globalization.CultureInfo.InvariantCulture))
+                                        </span>
+                                    }
+                                }
+                                else
+                                {
+                                    <span class="figure">@card.Result!.ItemCount.ToString("N0")</span>
+                                }
+                            </span>
+                            <span class="kpi-sub">@(money is null ? items : $"{card.Result!.ItemCount:N0} {items}")</span>
+                        }
+                    </a>
+                    <div class="kpi-extra">
+                        @if (card.Status == ResultStatus.Failed && !broken)
+                        {
+                            <p class="note">Not updated. @card.Message This value is from @Time(card.RefreshedUtc).</p>
+                        }
+                        @if (card.State == CardState.CheckMe && card.CanReview)
+                        {
+                            <p class="note">@card.Message</p>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Class="mr-3" OnClick="() => ReopenAsync(card.Id)">Check this card</MudButton>
+                        }
+                        else if (card.Status == ResultStatus.NeedsFix)
+                        {
+                            @if (card.Mine && _me is { CanEdit: true } && card.DbType != "sqlite")
+                            {
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" Class="mr-3"
+                                           Href="@($"/add?text={Uri.EscapeDataString(card.Definition.Title)}")">Make it again</MudButton>
+                            }
+                        }
+                        @Actions(card)
+                    </div>
+                </li>
+            }
+        </ul>
+        @if (ordered.Count > here.Count || open)
+        {
+            <button type="button" class="quiet-button mb-4" @onclick="() => ToggleGroup(group.Name)">
+                @(open ? "Show only the most important" : $"Show {ordered.Count - here.Count} more")
+            </button>
+        }
+    }
+
+    @if (steady.Count > 0)
+    {
+        <p class="muted steady">
+            Checked and within limits:
+            @foreach (var card in steady)
+            {
+                <a href="@CardLink(card)">@card.Definition.Title</a>
+            }
+        </p>
+    }
+
+    @if (insights.Count > 0)
+    {
+        @if (group.Name.Length == 0 && _sections.Count == 0)
+        {
+            <h2 class="mt-8">How business is going</h2>
+        }
+        <div class="charts">
+            @foreach (var card in insights)
+            {
+                <section class="panel">
+                    <h2><a href="@CardLink(card)">@card.Definition.Title</a></h2>
+                    @if (Origin(card) is { Length: > 0 } origin)
+                    {
+                        <p class="origin">@origin</p>
+                    }
+                    @if (card.Status != ResultStatus.Ok || card.Result is null)
+                    {
+                        <p class="muted">@card.Message</p>
+                    }
+                    else if (card.Result.ItemCount == 0)
+                    {
+                        <p class="muted">No data yet.</p>
+                    }
+                    else
+                    {
+                        @foreach (var row in card.Result.Summary)
+                        {
+                            var points = Display.Points(card.Definition, card.Result, row.Currency, DashboardService.Today());
+                            @if (row.Currency is not null)
+                            {
+                                <div class="muted">@row.Currency</div>
+                            }
+                            <ChartCard IsBar="card.Definition.Kind == CardKind.Bar" Name="@(row.Currency ?? card.Definition.Title)"
+                                       Labels="points.Labels" Values="points.Values" />
+                            @if (card.InRange != true && Display.Trend(card.Definition, points, DashboardService.Today()) is { } trend)
+                            {
+                                <p class="trend @(trend.Up ? "up" : "down")">@trend.Text</p>
+                            }
+                        }
+                    }
+                    @Actions(card)
+                </section>
+            }
+        </div>
+    }
+        }
+    @foreach (var card in clear.Where(c => c.Result?.NewestData is { } newest &&
+                 DashboardService.Today().DayNumber - newest.DayNumber > 30))
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            @card.Definition.Title: nothing new in your data since @card.Result!.NewestData!.Value.ToString("d MMMM yyyy").
+            Is this the right database?
+        </MudAlert>
+    }
+
+    }
+}
+
+@code {
+    private List<DashboardCard>? _cards;
+    private List<string> _sections = [];
+    private bool _arranging;
+    private string? _newSection, _sectionError;
+    private MudDropContainer<DashboardCard>? _drop;
+
+    // Cards without a section come first. An empty group is only of use while arranging.
+    private IEnumerable<(string Name, List<DashboardCard> Cards)> Groups() =>
+        new[] { "" }.Concat(_sections)
+            .Select(name => (name, _cards!.Where(c => c.Section == name || (name.Length == 0 && !_sections.Contains(c.Section))).ToList()))
+            .Where(g => g.Item2.Count > 0);
+
+    private void ToggleArrange() => (_arranging, _sectionError) = (!_arranging, null);
+
+    private async Task ReloadAsync()
+    {
+        _cards = await Dashboard.LoadAsync(_range);
+        _sections = await Dashboard.SectionsAsync();
+        StateHasChanged();
+        _drop?.Refresh();
+    }
+
+    private async Task DroppedAsync(MudItemDropInfo<DashboardCard> drop)
+    {
+        if (drop.Item is null) return;
+        await Dashboard.PlaceAsync(drop.Item.Id, drop.DropzoneIdentifier == Unsectioned ? "" : drop.DropzoneIdentifier, drop.IndexInZone);
+        await ReloadAsync();
+    }
+
+    private async Task PlaceAsync(int cardId, string section)
+    {
+        await Dashboard.PlaceAsync(cardId, section, int.MaxValue);
+        await ReloadAsync();
+    }
+
+    private async Task MoveAsync(int cardId, int by)
+    {
+        await Dashboard.MoveAsync(cardId, by);
+        await ReloadAsync();
+    }
+
+    private async Task SaveSectionAsync(string? name, string? old = null)
+    {
+        _sectionError = null;
+        if (name?.Trim() == old) return;
+        if (!await Dashboard.SaveSectionAsync(name ?? "", old)) _sectionError = "Give the section a name that is not used yet.";
+        else if (old is null) _newSection = null;
+        await ReloadAsync();
+    }
+
+    private async Task RemoveSectionAsync(string name)
+    {
+        await Dashboard.RemoveSectionAsync(name);
+        await ReloadAsync();
+    }
+
+    // A drop zone needs a name, and no section can be called this.
+    private const string Unsectioned = "\u0001";
+
+    private RenderFragment Arrange() => @<div>
+        <p class="muted">Drag cards, or use the arrows, to put them in the order you want. Name sections to group them.</p>
+        <MudButton Variant="Variant.Outlined" Class="mb-3" OnClick="SortByColourAsync">Rank by money at risk</MudButton>
+        <div class="new-section">
+            <MudTextField @bind-Value="_newSection" Label="New section name" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          MaxLength="DashboardService.SectionNameLength" Immediate="true" />
+            <MudButton Variant="Variant.Outlined" OnClick="() => SaveSectionAsync(_newSection)"
+                       Disabled="@string.IsNullOrWhiteSpace(_newSection)">Add section</MudButton>
+        </div>
+        @if (_sectionError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_sectionError</MudAlert>
+        }
+        <MudDropContainer @ref="_drop" T="DashboardCard" Items="_cards!" ItemDropped="DroppedAsync"
+                          ItemsSelector="@((card, zone) => zone == Unsectioned ? !_sections.Contains(card.Section) : card.Section == zone)">
+            <ChildContent>
+                @foreach (var name in new[] { "" }.Concat(_sections))
+                {
+                    var section = name;
+                    <section class="panel" @key="section">
+                        @if (section.Length == 0)
+                        {
+                            <h2>Not in a section</h2>
+                        }
+                        else
+                        {
+                            <div class="section-name">
+                                <MudTextField T="string" Value="section" ValueChanged="v => SaveSectionAsync(v, section)" Label="Section name"
+                                              MaxLength="DashboardService.SectionNameLength" />
+                                <MudButton Variant="Variant.Text" OnClick="() => RemoveSectionAsync(section)">Remove section</MudButton>
+                            </div>
+                        }
+                        <MudDropZone T="DashboardCard" Identifier="@(section.Length == 0 ? Unsectioned : section)" AllowReorder="true" Class="drop-zone" />
+                    </section>
+                }
+            </ChildContent>
+            <ItemRenderer>
+                <div class="tile">
+                    <MudIcon Icon="@Icons.Material.Filled.DragIndicator" />
+                    <span class="tile-title">@context.Definition.Title</span>
+                    @* Dragging is unreliable on touch screens, so there are buttons too. *@
+                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small"
+                                   aria-label="@($"Move {context.Definition.Title} up")" OnClick="() => MoveAsync(context.Id, -1)" />
+                    <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" Size="Size.Small"
+                                   aria-label="@($"Move {context.Definition.Title} down")" OnClick="() => MoveAsync(context.Id, 1)" />
+                    @if (_sections.Count > 0)
+                    {
+                        <select aria-label="@($"Section for {context.Definition.Title}")"
+                                @onchange="e => PlaceAsync(context.Id, e.Value?.ToString() ?? string.Empty)">
+                            <option value="" selected="@(!_sections.Contains(context.Section))">No section</option>
+                            @foreach (var option in _sections)
+                            {
+                                <option value="@option" selected="@(context.Section == option)">@option</option>
+                            }
+                        </select>
+                    }
+                </div>
+            </ItemRenderer>
+        </MudDropContainer>
+    </div>;
+
+    private bool _busy;
+    private int? _explain;
+
+    private const int Shown = 7;
+    private CardCategory? _kind;
+
+    private static string KindIcon(CardCategory category) => category switch
+    {
+        CardCategory.OverdueMoney => Icons.Material.Filled.Payments,
+        CardCategory.OverdueWork => Icons.Material.Filled.Schedule,
+        CardCategory.WaitingWork => Icons.Material.Filled.HourglassTop,
+        CardCategory.LowStock => Icons.Material.Filled.Inventory2,
+        _ => Icons.Material.Filled.QueryStats,
+    };
+
+    private static string KindTone(CardCategory category) =>
+        category is CardCategory.OverdueMoney or CardCategory.OverdueWork ? "overdue" : "";
+    private readonly HashSet<string> _expanded = [];
+
+    private void ToggleGroup(string name)
+    {
+        if (!_expanded.Remove(name)) _expanded.Add(name);
+    }
+
+    private ConnectionInfo? _connection;
+    private Me? _me;
+
+    private static string Origin(DashboardCard card) => string.Join(" · ", new[]
+    {
+        card.Database, card.SharedBy.Length > 0 ? $"Shared by {card.SharedBy}" : "",
+    }.Where(x => x.Length > 0));
+
+    private int _minutes;
+    private readonly CancellationTokenSource _leaving = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Current.GetAsync();
+        _connection = await Connections.CurrentAsync();
+        _cards = await Dashboard.LoadAsync(_range);
+        _sections = await Dashboard.SectionsAsync();
+        _minutes = await Dashboard.RefreshMinutesAsync();
+    }
+
+    // Shows what the timer read, without the page being reloaded.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_leaving.Token))
+            {
+                if (_busy || _minutes == 0 || _arranging) continue;
+                _cards = await Dashboard.LoadAsync(_range);
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static string Headline(int waiting) => waiting switch
+    {
+        0 => "Nothing needs attention",
+        1 => "1 thing needs attention",
+        _ => $"{waiting} things need attention",
+    };
+
+    private static string Tone(DashboardCard card, bool done)
+    {
+        if (done) return "clear";
+        if (card.Status != ResultStatus.Ok || card.Result is null) return "stale";
+        return card.Definition.Category is CardCategory.OverdueMoney or CardCategory.OverdueWork ? "overdue" : "";
+    }
+
+    private static string Time(DateTime? utc) => utc?.ToLocalTime().ToString("dd MMM, HH:mm") ?? "never";
+
+    private async Task SetMinutesAsync(int minutes)
+    {
+        _minutes = minutes;
+        await Dashboard.SetRefreshMinutesAsync(minutes);
+    }
+
+    private Task RemoveAsync(int id) => RunAsync(() => Dashboard.RemoveAsync(id));
+
+    private async Task ReopenAsync(int id)
+    {
+        await Reviews.ReopenAsync(id);
+        Navigation.NavigateTo("/confirm");
+    }
+
+    private static IEnumerable<string> Tables(CardDefinition card) =>
+        new[] { card.Source }.Concat(card.Lookups.Select(l => l.Table)).Concat(card.Related.Select(r => r.Table)).Distinct();
+
+    private RenderFragment Actions(DashboardCard card) => @<div>
+        @if (card.InRange == false)
+        {
+            <p class="note">This card has no date, so the date filter does not change it.</p>
+        }
+        <a class="quiet-button mr-3" href="@CardLink(card)">See the records</a>
+        <button type="button" class="quiet-button" aria-expanded="@(_explain == card.Id ? "true" : "false")"
+                @onclick="() => ToggleExplain(card.Id)">How is this calculated?</button>
+        <CardActions Id="card.Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="ReloadAsync" />
+        @if (_explain == card.Id)
+        {
+            <div class="explain">
+                <CardRule Definition="card.Definition" Conditions="card.Conditions" />
+                <section class="box">
+                    <h3>Where it comes from</h3>
+                    <ul>
+                        <li>Tables: @string.Join(", ", Tables(card.Definition))</li>
+                        <li>Last refreshed: @Time(card.RefreshedUtc)</li>
+                        @if (card.InRange == true && card.Definition.RangeDate() is { } dated)
+                        {
+                            <li>The Dates box applies to the @RuleText.Words(dated)</li>
+                        }
+                    </ul>
+                </section>
+                <section class="box note-box">
+                    <h3>Refresh uses no AI</h3>
+                    <p>The app saved this card when you approved it, and runs the same query each time.</p>
+                    <button type="button" class="quiet-button" @onclick="() => ShowQueryAsync(card.Id)">Show the query</button>
+                    @if (_query is not null)
+                    {
+                        <pre class="script">@_query</pre>
+                    }
+                </section>
+            </div>
+        }
+    </div>;
+
+    private string? _query;
+
+    private void ToggleExplain(int id) => (_explain, _query) = (_explain == id ? null : id, null);
+
+    private async Task ShowQueryAsync(int id)
+    {
+        try
+        {
+            _query = await Dashboard.QueryAsync(id, _range);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            _query = DatabaseKinds.Describe(error);
+        }
+    }
+
+    private string _period = DatePeriods.Today;
+    private DateOnly? _from, _to;
+    private CardDates? _range;
+
+    private async Task SetDatesAsync((string Period, DateOnly? From, DateOnly? To) chosen)
+    {
+        (_period, _from, _to) = chosen;
+        _range = DatePeriods.Range(_period, DashboardService.Today(), _from, _to);
+        _query = null;
+        await RunAsync(() => Task.CompletedTask);
+    }
+
+    private async Task SortByColourAsync()
+    {
+        await Dashboard.SortByColourAsync();
+        await ReloadAsync();
+    }
+
+    private string CardLink(DashboardCard card) =>
+        _range is null ? $"/card/{card.Id}" : $"/card/{card.Id}?period={_period}&from={_from:yyyy-MM-dd}&to={_to:yyyy-MM-dd}";
+
+    public void Dispose()
+    {
+        _leaving.Cancel();
+        _leaving.Dispose();
+    }
+
+    private Task UseSampleAsync() => RunAsync(Dashboard.UseSampleAsync);
+
+    private Task RefreshAsync() => RunAsync(() => Dashboard.RefreshAsync());
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+            _cards = await Dashboard.LoadAsync(_range);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

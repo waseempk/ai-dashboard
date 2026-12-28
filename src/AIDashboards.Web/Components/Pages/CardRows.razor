@@ -1,0 +1,216 @@
+@page "/card/{Id:int}"
+@attribute [Authorize]
+@using System.Globalization
+@inject DashboardService Dashboard
+@inject NavigationManager Navigation
+@inject ICurrentUser Current
+
+<PageTitle>@(_data?.Card.Definition.Title ?? "Card")</PageTitle>
+
+<a class="back" href="/">Back to today</a>
+
+@if (_loading && _data is null)
+{
+    <MudProgressLinear Indeterminate="true" Class="mt-4" aria-label="Loading" />
+}
+else if (_data is not { } data)
+{
+    <MudAlert Severity="Severity.Warning" Class="mt-4">That card does not exist.</MudAlert>
+}
+else
+{
+    var card = data.Card;
+    <header class="drill-head @Tone(card)">
+        <div>
+            <span class="drill-kind">@Display.Kind(card.Definition.Category)@(card.Database.Length > 0 ? $" · {card.Database}" : "")@(card.SharedBy.Length > 0 ? $" · Shared by {card.SharedBy}" : "")</span>
+            <h1>@card.Definition.Title</h1>
+        </div>
+        <CardActions Id="Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="@(() => Navigation.NavigateTo("/"))" />
+    </header>
+
+    <DateFilter Period="@Selected" From="Day(From)" To="Day(To)" Changed="SetDates" />
+    @if (card.InRange == false)
+    {
+        <p class="muted">
+            @(card.Definition.Watch is null ? "This card has no date, so the date filter does not change it."
+                : "This card compares whole months, so the date filter does not change it. The rows are last month's.")
+        </p>
+    }
+
+    @if (card.Result is { } result)
+    {
+        @foreach (var change in result.Changes ?? [])
+        {
+            <p class="trend @(change.Worse ? "down" : "up")">
+                @Display.Describe(card.Definition, change). @(change.Worse ? "Needs attention." : "Within limits.")
+            </p>
+        }
+        <div class="tiles">
+            <div class="stat">
+                <span>@Display.Capital(card.Definition.Noun)</span>
+                <strong>@result.ItemCount.ToString("N0")</strong>
+            </div>
+            @foreach (var row in result.Summary)
+            {
+                @foreach (var measure in card.Definition.Measures.Where(m => m.Fn is not ("count" or "countDistinct")))
+                {
+                    <div class="stat">
+                        <span>@Display.Capital(RuleText.Words(measure.Name)) @row.Currency</span>
+                        <strong>@row.Measures.GetValueOrDefault(measure.Name)?.ToString("N2", CultureInfo.InvariantCulture)</strong>
+                    </div>
+                }
+            }
+            @if (result.OldestItem is { } oldest)
+            {
+                <div class="stat">
+                    <span>Oldest</span>
+                    <strong>@oldest.ToString("d MMM yyyy", CultureInfo.InvariantCulture)</strong>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="rule-panel">
+        <CardRule Definition="card.Definition" Conditions="card.Conditions" />
+        @if (card.Mine && _me is { CanEdit: true })
+        {
+            <LimitsEditor Definition="card.Definition" Changed="SetLimitAsync" Busy="_loading" />
+        }
+        @if (_limitError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true">@_limitError</MudAlert>
+        }
+    </div>
+
+    @if (data.Error is not null)
+    {
+        <MudAlert Severity="Severity.Warning">@data.Error</MudAlert>
+    }
+    else if (data.Rows is { } rows)
+    {
+        <section class="drill-table">
+            <div class="drill-tools">
+                <h2>@(rows.Truncated ? $"First {rows.Rows.Count:N0} rows" : $"{rows.Rows.Count:N0} rows")</h2>
+                <MudTextField @bind-Value="_search" Placeholder="Search" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width:18rem" />
+            </div>
+            <MudTable Breakpoint="Breakpoint.None" Items="rows.Rows" Dense="true" Hover="true" Striped="true" Elevation="0" Filter="Matches">
+                <HeaderContent>
+                    @for (var i = 0; i < rows.Columns.Count; i++)
+                    {
+                        var index = i;
+                        <MudTh Class="@(IsMoney(rows, index) ? "number" : null)">
+                            <MudTableSortLabel SortBy="Column(index)">@Heading(rows.Columns[index])</MudTableSortLabel>
+                        </MudTh>
+                    }
+                </HeaderContent>
+                <RowTemplate>
+                    @for (var i = 0; i < context.Length; i++)
+                    {
+                        var name = rows.Columns[i];
+                        var value = context[i];
+                        <MudTd Class="@(value is decimal or double ? "number" : null)">
+                            @if (value is string text && AsDate(text) is { } date)
+                            {
+                                <span>@date.ToString("d MMM yyyy", CultureInfo.InvariantCulture)</span>
+                                @if (name == card.Definition.AgeFrom && date < DashboardService.Today())
+                                {
+                                    <small class="ago">@(DashboardService.Today().DayNumber - date.DayNumber) days ago</small>
+                                }
+                            }
+                            else if (value is decimal or double)
+                            {
+                                @Convert.ToDecimal(value).ToString("N2", CultureInfo.InvariantCulture)
+                            }
+                            else if (name.EndsWith("Status", StringComparison.OrdinalIgnoreCase) ||
+                                     name.StartsWith("status.", StringComparison.OrdinalIgnoreCase))
+                            {
+                                <span class="tag">@Display.Cell(value)</span>
+                            }
+                            else
+                            {
+                                @Display.Cell(value)
+                            }
+                        </MudTd>
+                    }
+                </RowTemplate>
+                <NoRecordsContent>Nothing matches. All clear.</NoRecordsContent>
+                <PagerContent>
+                    <MudTablePager PageSizeOptions="new[] { 25, 100 }" />
+                </PagerContent>
+            </MudTable>
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery] public string? Period { get; set; }
+    [SupplyParameterFromQuery] public string? From { get; set; }
+    [SupplyParameterFromQuery] public string? To { get; set; }
+
+    private (DashboardCard Card, DetailRows? Rows, string? Error)? _data;
+    private bool _loading = true;
+    private string? _search;
+
+    private Me? _me;
+    private string? _limitError;
+
+    private string Selected => Period ?? DatePeriods.Today;
+
+    private static DateOnly? Day(string? text) => DateOnly.TryParseExact(text, "yyyy-MM-dd", out var date) ? date : null;
+
+    private static DateOnly? AsDate(string text) =>
+        (text.Length == 10 || (text.Length > 10 && text[10] is ' ' or 'T')) ? Day(text[..10]) : null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _me = await Current.GetAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _data = await Dashboard.RowsAsync(Id, DatePeriods.Range(Selected, DashboardService.Today(), Day(From), Day(To)));
+        _loading = false;
+    }
+
+    private async Task SetLimitAsync((string Key, decimal Value) limit)
+    {
+        (_loading, _limitError) = (true, null);
+        try
+        {
+            await Dashboard.SetLimitAsync(Id, limit.Key, limit.Value);
+        }
+        catch (InvalidOperationException error)
+        {
+            _limitError = error.Message;
+        }
+        await LoadAsync();
+    }
+
+    private void SetDates((string Period, DateOnly? From, DateOnly? To) chosen) =>
+        Navigation.NavigateTo($"/card/{Id}?period={chosen.Period}&from={chosen.From:yyyy-MM-dd}&to={chosen.To:yyyy-MM-dd}", replace: true);
+
+    private static Func<object?[], object> Column(int index) => row => row[index]!;
+
+    private static bool IsMoney(DetailRows rows, int index) => rows.Rows.Any(r => r[index] is decimal or double);
+
+    private bool Matches(object?[] row) => string.IsNullOrWhiteSpace(_search) ||
+        row.Any(v => Display.Cell(v).Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // "ord.OrderNumber" is "Order number"; a bare "Name" keeps the word that says whose.
+    private static string Heading(string column)
+    {
+        var dot = column.IndexOf('.');
+        var leaf = dot < 0 || column[(dot + 1)..] == "Name" ? column : column[(dot + 1)..];
+        return Display.Capital(RuleText.Words(leaf));
+    }
+
+    private static string Tone(DashboardCard card) =>
+        card.Result is { } result && !result.NeedsAttention() ? "clear"
+        : card.Definition.Category is CardCategory.OverdueMoney or CardCategory.OverdueWork ? "overdue"
+        : card.Definition.Category == CardCategory.Insight ? "info" : "";
+
+}

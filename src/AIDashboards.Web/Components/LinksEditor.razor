@@ -1,0 +1,108 @@
+@using AIDashboards.Db
+@inject ConnectionService Connections
+
+@* How the tables connect, for the owner to correct. Each change is saved as it is made. *@
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+}
+@foreach (var row in _links)
+{
+    <div>
+        <MudCheckBox T="bool" Value="row.Use" ValueChanged="v => UseAsync(row, v)" Color="Color.Primary" Dense="true"
+                     Label="@Sentence(row.Link)" />
+    </div>
+}
+@if (_links.Count == 0)
+{
+    <p class="muted">No links were found. You can add them below.</p>
+}
+@if (_structure is null)
+{
+    <button type="button" class="quiet-button" @onclick="ShowAddAsync">Add a link the app missed</button>
+}
+else
+{
+    <div class="fields mt-3">
+        <MudAutocomplete T="string" @bind-Value="_from" SearchFunc="SearchColumns" Label="This column"
+                         Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
+        <MudAutocomplete T="string" @bind-Value="_to" SearchFunc="SearchTables" Label="points to a row in"
+                         Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
+    </div>
+    <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddAsync" Disabled="@(_from is null || _to is null)">Add link</MudButton>
+}
+
+@code {
+    private sealed class LinkRow
+    {
+        public required Link Link { get; init; }
+        public bool Use { get; set; }
+    }
+
+    private List<LinkRow> _links = [];
+    private DatabaseStructure? _structure;
+    private string? _from, _to, _error;
+
+    /// <summary>Show only links between tables that are in use.</summary>
+    [Parameter] public bool ChosenOnly { get; set; }
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    /// <summary>Records every link as it stands, so what was looked at counts as confirmed.</summary>
+    public Task ConfirmAsync() => Connections.DecideLinksAsync(_links.Select(r => (r.Link, r.Use)));
+
+    private async Task LoadAsync()
+    {
+        if (await Connections.LatestAnalysisAsync() is not { } analysis) return;
+        var used = await Connections.LinksAsync(analysis.Result.Links);
+        static (string, string, string, string) Ends(Link l) => (l.FromTable, l.FromColumn, l.ToTable, l.ToColumn);
+        var kept = used.Select(Ends).ToHashSet();
+        var found = analysis.Result.Links.Select(Ends).ToHashSet();
+        var chosen = analysis.Result.Tables.Where(t => t.Chosen).Select(t => t.Name).ToHashSet();
+        _links = analysis.Result.Links.Where(l => !ChosenOnly || chosen.Contains(l.FromTable) && chosen.Contains(l.ToTable)).Select(l => new LinkRow { Link = l, Use = kept.Contains(Ends(l)) })
+            .Concat(used.Where(l => !found.Contains(Ends(l))).Select(l => new LinkRow { Link = l, Use = true }))
+            .ToList();
+    }
+
+    private static string Sentence(Link link) =>
+        $"{link.FromTable} belongs to {link.ToTable} (by {link.FromColumn})" +
+        (link.Inferred ? $". Worked out from the data: {link.MatchPercent}% match" : "");
+
+    private async Task UseAsync(LinkRow row, bool use)
+    {
+        row.Use = use;
+        await Connections.DecideLinksAsync([(row.Link, use)]);
+    }
+
+    private async Task ShowAddAsync()
+    {
+        try
+        {
+            _structure = await Connections.StructureAsync();
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+    }
+
+    private Task<IEnumerable<string>> SearchColumns(string? text, CancellationToken cancel) =>
+        Task.FromResult(Search(_structure!.Tables.SelectMany(t => t.Columns.Select(c => $"{t.Name}.{c.Name}")), text));
+
+    // Only a table with one key column can be pointed to without counting rows twice.
+    private Task<IEnumerable<string>> SearchTables(string? text, CancellationToken cancel) =>
+        Task.FromResult(Search(_structure!.Tables.Where(t => t.Key is not null).Select(t => t.Name), text));
+
+    private static IEnumerable<string> Search(IEnumerable<string> all, string? text) =>
+        all.Where(x => string.IsNullOrWhiteSpace(text) || x.Contains(text, StringComparison.OrdinalIgnoreCase));
+
+    private async Task AddAsync()
+    {
+        var from = _structure!.Tables.SelectMany(t => t.Columns.Select(c => (Table: t.Name, Column: c.Name)))
+            .First(x => $"{x.Table}.{x.Column}" == _from);
+        var to = _structure.Tables.First(t => t.Name == _to);
+        await Connections.AddLinkAsync(new Link(from.Table, from.Column, to.Name, to.Key!.Name, false));
+        (_from, _to) = (null, null);
+        await LoadAsync();
+    }
+}

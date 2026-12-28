@@ -1,0 +1,105 @@
+@page "/share"
+@attribute [Authorize(Roles = "Admin,Editor")]
+@inject DashboardService Dashboard
+@inject AccountService Accounts
+@inject ICurrentUser Current
+
+<PageTitle>Share your dashboard</PageTitle>
+
+<PageHead Title="Share your dashboard">
+    <Lead>Tick who sees each of your cards. They get the same numbers, and arrange them their own way. Only you can change a card.</Lead>
+</PageHead>
+
+@if (_rows is null)
+{
+    <MudProgressLinear Indeterminate="true" aria-label="Loading" />
+}
+else if (_people.Count == 0)
+{
+    <section class="panel narrow">
+        <p>There is nobody to share with yet. An administrator adds people under Users.</p>
+    </section>
+}
+else if (_rows.Count == 0)
+{
+    <section class="panel narrow">
+        <p>You have no approved cards of your own yet.</p>
+    </section>
+}
+else
+{
+    @if (_saved)
+    {
+        <MudAlert Severity="Severity.Success" Class="mb-3" Dense="true">Saved.</MudAlert>
+    }
+    <section class="panel" style="overflow-x:auto">
+        <table class="grid share">
+            <thead>
+                <tr>
+                    <th>Card</th>
+                    @foreach (var person in _people)
+                    {
+                        var everything = _rows.All(r => r.With.Contains(person.Id));
+                        <th>
+                            <label>
+                                <input type="checkbox" checked="@everything" @onchange="e => All(person.Id, e.Value is true)" />
+                                @Name(person)
+                            </label>
+                        </th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in _rows)
+                {
+                    <tr @key="row.CardId">
+                        <td>@row.Title</td>
+                        @foreach (var person in _people)
+                        {
+                            <td>
+                                <input type="checkbox" aria-label="@($"Share {row.Title} with {Name(person)}")"
+                                       checked="@row.With.Contains(person.Id)" @onchange="e => Set(row, person.Id, e.Value is true)" />
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <p class="muted">Tick a person's name to share your whole dashboard with them. A card you add later stays private until you tick it here.</p>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync">Save sharing</MudButton>
+    </section>
+}
+
+@code {
+    private List<ShareRow>? _rows;
+    private List<UserInfo> _people = [];
+    private bool _saved;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var me = await Current.GetAsync();
+        _people = (await Accounts.ListAsync()).Where(u => u.Active && u.Id != me.Id).ToList();
+        _rows = await Dashboard.ShareRowsAsync();
+    }
+
+    private static string Name(UserInfo user) => user.DisplayName.Length > 0 ? user.DisplayName : user.UserName;
+
+    private void Set(ShareRow row, int userId, bool on)
+    {
+        if (on) row.With.Add(userId);
+        else row.With.Remove(userId);
+        _saved = false;
+    }
+
+    private void All(int userId, bool on)
+    {
+        foreach (var row in _rows!) Set(row, userId, on);
+    }
+
+    private async Task SaveAsync()
+    {
+        await Dashboard.ShareAsync(_rows!.ToDictionary(r => r.CardId, r => r.With));
+        _rows = await Dashboard.ShareRowsAsync();
+        _saved = true;
+    }
+}

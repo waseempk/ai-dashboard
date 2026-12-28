@@ -1,0 +1,308 @@
+using System.Text.Json;
+using AIDashboards.Ai;
+using AIDashboards.Core;
+using AIDashboards.Data;
+using AIDashboards.Web.Services;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace AIDashboards.UnitTests;
+
+public sealed class RefreshTimerTests
+{
+    private static readonly DateTime Now = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData(0, 100, false)]
+    [InlineData(15, 14, false)]
+    [InlineData(15, 15, true)]
+    [InlineData(1440, 1439, false)]
+    public void Is_due_after_the_chosen_time(int minutes, int ago, bool due) =>
+        Assert.Equal(due, RefreshTimer.Due(minutes, Now.AddMinutes(-ago), Now));
+}
+
+/// <summary>The services as the app wires them, over a new app database and a SQL Server test database.</summary>
+public sealed class DashboardServiceTests
+{
+    private sealed class App : IDisposable, IDbContextFactory<AppDbContext>, ICurrentUser
+    {
+        /// <summary>Who is signed in. The first account is the administrator.</summary>
+        public Me Signed { get; set; } = new(1, "admin", UserRole.Admin);
+        public Task<Me> GetAsync() => Task.FromResult(Signed);
+        public AccountService Accounts { get; }
+        private readonly string _file = Path.Combine(Path.GetTempPath(), $"aid-app-{Guid.NewGuid():N}.db");
+
+        public SqlServerDatabase Database { get; } = new(withSample: false);
+        public ConnectionService Connections { get; }
+        public DashboardService Dashboard { get; }
+        public ReviewService Reviews { get; }
+
+        public App()
+        {
+            var protection = new EphemeralDataProtectionProvider();
+            Accounts = new AccountService(this, new LoginThrottle());
+            Connections = new ConnectionService(this, protection, this);
+            Dashboard = new DashboardService(this, protection, new AppPaths(Path.GetTempPath()), NullLogger<DashboardService>.Instance, this);
+            Reviews = new ReviewService(this, Connections, new AiSettingsService(this, protection, this), Dashboard, this);
+        }
+
+        public AppDbContext CreateDbContext() =>
+            new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={_file};Pooling=False").Options);
+
+        public async Task StartAsync()
+        {
+            Database.Sql("CREATE TABLE Orders (Id int PRIMARY KEY, OrderDate date, Status varchar(10))");
+            for (var i = 1; i <= 30; i++)
+                Database.Sql($"INSERT INTO Orders VALUES ({i}, DATEADD(day, -{i}, GETDATE()), '{(i % 2 == 0 ? "NEW" : "DONE")}')");
+            await using var db = CreateDbContext();
+            await AppDatabase.UpgradeAsync(db);
+            await Accounts.CreateFirstAsync("admin", "a-test-password");
+            await Connections.SaveAsync("sqlserver", Database.Settings(), false, "", 1);
+            await Connections.AnalyseAsync(null, new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        }
+
+        /// <summary>A suggestion as the AI step leaves it, with its question answered.</summary>
+        public async Task<int> ProposeAsync(string title)
+        {
+            var definition = new CardDefinition
+            {
+                Kind = CardKind.Number, Category = CardCategory.WaitingWork, Title = title, Noun = "Orders", Source = "Orders",
+                Filters = [new Filter { Field = "Status", Op = "in", Value = JsonSerializer.SerializeToElement(new { answer = "q1" }) }],
+                Measures = [new Measure("count", "count", null)], AgeFrom = "OrderDate", Detail = ["Id"],
+            };
+            var question = new Question
+            {
+                Id = "q1", Kind = "values", Text = "Which mean waiting?", Table = "Orders", Column = "Status",
+                Meaning = "waiting", Answer = ["NEW"],
+            };
+            await using var db = CreateDbContext();
+            var card = new Card
+            {
+                ConnectionId = (await db.Connections.SingleAsync()).Id,
+                OwnerId = 1,
+                Places = [new CardPlace { UserId = 1 }],
+                State = CardState.Proposed,
+                ReviewJson = JsonSerializer.Serialize(new CardReview(new AiCard(), [question], [], [])),
+                Versions = [new CardVersion { DefinitionJson = definition.ToJson() }],
+            };
+            db.Cards.Add(card);
+            await db.SaveChangesAsync();
+            return card.Id;
+        }
+
+        public async Task<DashboardCard> CardAsync(int id) => (await Dashboard.LoadAsync()).Single(c => c.Id == id);
+
+        public void Dispose()
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(_file);
+            Database.Dispose();
+        }
+    }
+
+    [SqlServerFact]
+    public async Task Cards_can_be_put_into_named_sections_and_links_can_be_refused_or_added()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var first = await app.ProposeAsync("First");
+        var second = await app.ProposeAsync("Second");
+        await app.Reviews.ConfirmAsync(first);
+        await app.Reviews.ConfirmAsync(second);
+
+        // As the upgrade leaves a database that was already connected.
+        await using (var db = app.CreateDbContext())
+        {
+            await db.Users.ExecuteUpdateAsync(u => u.SetProperty(x => x.SectionsJson, ""));
+            await db.Connections.ExecuteUpdateAsync(c => c.SetProperty(x => x.LeftOutJson, ""));
+        }
+        Assert.Empty(await app.Dashboard.SectionsAsync());
+        Assert.Empty((await app.Reviews.PendingAsync()).LeftOut);
+        Assert.True(await app.Dashboard.SaveSectionAsync("Money"));
+        Assert.False(await app.Dashboard.SaveSectionAsync("money"));
+        await app.Dashboard.PlaceAsync(second, "Money", 0);
+        await app.Dashboard.PlaceAsync(first, "Money", 0);
+        Assert.Equal([(first, "Money"), (second, "Money")], (await app.Dashboard.LoadAsync()).Select(c => (c.Id, c.Section)));
+
+        Assert.True(await app.Dashboard.SaveSectionAsync("Cash", "Money"));
+        Assert.All(await app.Dashboard.LoadAsync(), c => Assert.Equal("Cash", c.Section));
+        await app.Dashboard.RemoveSectionAsync("Cash");
+        Assert.All(await app.Dashboard.LoadAsync(), c => Assert.Equal("", c.Section));
+        Assert.Empty(await app.Dashboard.SectionsAsync());
+
+        var link = new AIDashboards.Db.Link("Orders", "Id", "Orders", "Id", false);
+        await app.Connections.AddLinkAsync(link);
+        Assert.Contains(link, await app.Connections.LinksAsync([]));
+        await app.Connections.DecideLinksAsync([(link, false)]);
+        Assert.Empty(await app.Connections.LinksAsync([link]));
+    }
+
+    [SqlServerFact]
+    public async Task A_date_range_an_edit_and_the_saved_query()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+
+        // Orders 2, 4, 6, 8 and 10 are new and at most ten days old.
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var ranged = Assert.Single(await app.Dashboard.LoadAsync(new CardDates(today.AddDays(-10), today)));
+        Assert.Equal((true, 5L), (ranged.InRange, ranged.Result!.ItemCount));
+        Assert.Equal(15, (await app.CardAsync(id)).Result!.ItemCount);
+
+        Assert.Contains("SELECT", await app.Dashboard.QueryAsync(id));
+        Assert.Equal(["the status is \"NEW\""], (await app.CardAsync(id)).Conditions);
+
+        await app.Reviews.ReopenAsync(id);
+        await app.Reviews.ChangeAnswerAsync(id, "q1");
+        var editing = Assert.Single((await app.Reviews.PendingAsync()).Cards);
+        Assert.True(editing.WasLive);
+        Assert.Equal(["NEW"], editing.Review.Questions[0].Suggested);
+        await app.Reviews.CancelEditAsync(id);
+        Assert.Equal(CardState.Confirmed, (await app.CardAsync(id)).State);
+    }
+
+    [SqlServerFact]
+    public async Task A_shared_card_is_seen_by_the_chosen_person_and_stays_the_owners()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        Assert.True(await app.Dashboard.SaveSectionAsync("Orders"));
+        await app.Dashboard.PlaceAsync(id, "Orders", 0);
+
+        var admin = app.Signed;
+        Assert.Null(await app.Accounts.AddAsync(admin, "Sam", "Sam", "another-password", UserRole.Viewer));
+        var sam = (await app.Accounts.ListAsync()).Single(u => u.UserName == "sam");
+        var viewer = new Me(sam.Id, "Sam", UserRole.Viewer);
+
+        app.Signed = viewer;
+        Assert.Empty(await app.Dashboard.LoadAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.QueryAsync(id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ReopenAsync(id));
+
+        app.Signed = admin;
+        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [id] = [sam.Id] });
+        app.Signed = viewer;
+        var shared = Assert.Single(await app.Dashboard.LoadAsync());
+        Assert.Equal((false, false, "Orders"), (shared.Mine, shared.CanReview, shared.Section));
+        Assert.Equal(["Orders"], await app.Dashboard.SectionsAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.ShareRowsAsync());
+
+        // Taking it off their own dashboard leaves the owner's.
+        await app.Dashboard.RemoveAsync(id);
+        Assert.Empty(await app.Dashboard.LoadAsync());
+        app.Signed = admin;
+        Assert.Single(await app.Dashboard.LoadAsync());
+    }
+
+    [SqlServerFact]
+    public async Task A_second_database_is_added_beside_the_first_and_removed_alone()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        using var other = new SqlServerDatabase(withSample: false);
+        await app.Connections.SaveAsync("sqlserver", other.Settings(), false, "", 1);
+
+        Assert.Equal(2, (await app.Connections.ListAsync()).Count);
+        Assert.Null(await app.Connections.LatestAnalysisAsync());
+        Assert.NotEmpty(Assert.Single(await app.Dashboard.LoadAsync()).Database);
+
+        await app.Connections.RemoveAsync((await app.Connections.CurrentAsync())!.Id);
+        Assert.Equal(15, Assert.Single(await app.Dashboard.LoadAsync()).Result!.ItemCount);
+    }
+
+    [SqlServerFact]
+    public async Task A_saved_profile_and_a_hand_added_link_do_not_stop_suggestions()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        await app.ProposeAsync("Orders waiting");
+        await app.Connections.SaveProfileAsync(new AIDashboards.Ai.BusinessProfile { SystemType = "Online shop" });
+        var structure = await app.Connections.StructureAsync();
+        var table = structure.Tables.First(t => t.Key is not null);
+        await app.Connections.AddLinkAsync(new AIDashboards.Db.Link(table.Name, table.Key!.Name, table.Name, table.Key.Name, false));
+
+        var screen = await app.Reviews.PrepareAsync(business: "a shop");
+        Assert.Contains("Business context (may be empty): a shop", screen.Cards.User);
+        Assert.Equal("Online shop", (await app.Connections.ProfileAsync())!.SystemType);
+    }
+
+    [SqlServerFact]
+    public async Task A_new_status_value_asks_the_owner_again()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        Assert.Equal((CardState.Confirmed, 15L), ((await app.CardAsync(id)).State, (await app.CardAsync(id)).Result!.ItemCount));
+
+        app.Database.Sql("INSERT INTO Orders VALUES (31, GETDATE(), 'HELD')");
+        await app.Dashboard.RefreshAsync();
+        var card = await app.CardAsync(id);
+        Assert.Equal(CardState.CheckMe, card.State);
+        Assert.Contains("HELD", card.Message);
+
+        // It stays marked until the owner has looked.
+        await app.Dashboard.RefreshAsync();
+        Assert.Equal(CardState.CheckMe, (await app.CardAsync(id)).State);
+
+        await app.Reviews.ReopenAsync(id);
+        var (waiting, _) = await app.Reviews.PendingAsync();
+        Assert.Equal("q1", ReviewService.Open(Assert.Single(waiting))!.Id);
+        Assert.Empty(await app.Dashboard.LoadAsync());
+    }
+
+    [SqlServerFact]
+    public async Task An_empty_card_says_how_new_its_data_is_and_order_can_be_changed()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var first = await app.ProposeAsync("First");
+        var second = await app.ProposeAsync("Second");
+        await app.Reviews.ConfirmAsync(first);
+        await app.Reviews.ConfirmAsync(second);
+
+        await app.Dashboard.MoveAsync(second, -1);
+        Assert.Equal([second, first], (await app.Dashboard.LoadAsync()).Select(c => c.Id));
+
+        app.Database.Sql("UPDATE Orders SET Status = 'DONE'; UPDATE Orders SET OrderDate = DATEADD(day, -100, OrderDate)");
+        await app.Dashboard.RefreshAsync();
+        var card = await app.CardAsync(first);
+        Assert.Equal(0, card.Result!.ItemCount);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.Today.AddDays(-101)), card.Result.NewestData);
+
+        await app.Dashboard.RemoveAsync(first);
+        Assert.Equal([second], (await app.Dashboard.LoadAsync()).Select(c => c.Id));
+    }
+
+    [SqlServerFact]
+    public async Task A_broken_card_shows_no_number_and_an_unreachable_database_shows_the_last_one()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+
+        app.Database.Sql("ALTER DATABASE CURRENT SET OFFLINE WITH ROLLBACK IMMEDIATE");
+        SqlServerDatabase.ClearPools();
+        await app.Dashboard.RefreshAsync();
+        var offline = await app.CardAsync(id);
+        Assert.Equal(ResultStatus.Failed, offline.Status);
+        Assert.Equal(15, offline.Result!.ItemCount);
+
+        app.Database.Sql($"ALTER DATABASE [{app.Database.Name}] SET ONLINE", database: "master");
+        SqlServerDatabase.ClearPools();
+        app.Database.Sql("EXEC sp_rename 'Orders.Status', 'State'");
+        await app.Dashboard.RefreshAsync();
+        var broken = await app.CardAsync(id);
+        Assert.Equal(ResultStatus.NeedsFix, broken.Status);
+        Assert.Null(broken.Result);
+    }
+}

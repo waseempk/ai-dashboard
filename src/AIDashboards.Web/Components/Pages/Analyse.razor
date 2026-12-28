@@ -1,0 +1,195 @@
+@page "/analyse"
+@attribute [Authorize(Roles = "Admin")]
+@using AIDashboards.Db
+@inject ConnectionService Connections
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Tables and links</PageTitle>
+
+<PageHead Title="@(_running is null ? "Tables and links" : "Studying your database")">
+    <Lead>What the app found, and which tables it uses for suggestions.</Lead>
+</PageHead>
+
+@if (_running is null)
+{
+    <DatabasePicker />
+}
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" aria-label="Loading" />
+}
+else if (_connection is null or { DbType: "sqlite" })
+{
+    <MudText>Connect your own database first. <MudLink Href="/connect">Connect</MudLink></MudText>
+}
+else if (_running is not null)
+{
+    <section class="panel narrow">
+        @foreach (var (step, label) in Steps)
+        {
+            var current = _progress.Step == step;
+            <MudText Class="my-1" Typo="@(current ? Typo.subtitle1 : Typo.body1)">
+                @(_progress.Step > step ? "✓" : current ? "▸" : "·") @label
+                @if (current && _progress.Total > 0 && step is AnalysisStep.CheckingData or AnalysisStep.FindingLinks)
+                {
+                    <span> — @_progress.Done of @_progress.Total</span>
+                }
+            </MudText>
+        }
+        <MudProgressLinear Indeterminate="true" Class="my-3" aria-label="Working" />
+        <MudButton Variant="Variant.Outlined" OnClick="() => _running.Cancel()">Cancel</MudButton>
+    </section>
+}
+else
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+    }
+    @if (_analysis is not { } analysis)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RunAsync">Study the database</MudButton>
+    }
+    else
+    {
+        var found = analysis.Result;
+        @if (found.Partial)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-3">The time limit was reached, so some tables or links are missing.</MudAlert>
+        }
+        <div class="d-flex align-center mb-3">
+            <MudText>
+                @found.Tables.Count tables and views found, @found.Tables.Count(t => t.Chosen) chosen.
+                Studied @analysis.TakenUtc.ToLocalTime().ToString("dd MMM, HH:mm").
+            </MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" Class="flex-shrink-0" OnClick="RunAsync">Study again</MudButton>
+        </div>
+
+        <section class="panel">
+            <h2>Are these links right?</h2>
+            <p>Cards are built on how your tables connect. Untick anything that looks wrong.</p>
+            <LinksEditor @ref="_editor" @key="analysis.TakenUtc" />
+            <div class="actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">
+                    Confirm links and suggest cards
+                </MudButton>
+            </div>
+        </section>
+
+        <h2>Tables</h2>
+        <MudTextField @bind-Value="_search" Label="Find a table" Immediate="true" Clearable="true" />
+        <MudTable Breakpoint="Breakpoint.None" Items="found.Tables.OrderByDescending(t => t.Chosen).ThenByDescending(t => t.Score).ThenBy(t => t.Name)"
+                  Filter="Matches" Dense="true" Hover="true" T="AnalysedTable" Elevation="0" Outlined="true">
+            <HeaderContent>
+                <MudTh>Use</MudTh><MudTh>Table</MudTh><MudTh>Rows (about)</MudTh><MudTh>Newest date seen</MudTh><MudTh>Notes</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>
+                    <MudCheckBox T="bool" Value="context.Chosen" ValueChanged="v => ChooseAsync(context, v)"
+                                 aria-label="@($"Use {context.Name}")" />
+                </MudTd>
+                <MudTd>@context.Name</MudTd>
+                <MudTd>@context.Rows?.ToString("N0")</MudTd>
+                <MudTd>@context.Newest?.ToString("dd MMM yyyy")</MudTd>
+                <MudTd>@Notes(context)</MudTd>
+            </RowTemplate>
+            <PagerContent><MudTablePager PageSizeOptions="new[] { 25, 100 }" /></PagerContent>
+        </MudTable>
+        <MudText Typo="Typo.caption">A table you tick is studied the next time you press "Study again".</MudText>
+
+    }
+}
+
+@code {
+    private static readonly (AnalysisStep, string)[] Steps =
+    [
+        (AnalysisStep.ReadingTables, "Reading tables and columns"),
+        (AnalysisStep.ChoosingTables, "Choosing the important tables"),
+        (AnalysisStep.CheckingData, "Checking dates and status columns"),
+        (AnalysisStep.FindingLinks, "Finding links between tables"),
+    ];
+
+    private ConnectionInfo? _connection;
+    private (AnalysisResult Result, DateTime TakenUtc)? _analysis;
+    private CancellationTokenSource? _running;
+    private AnalysisProgress _progress = new(AnalysisStep.ReadingTables, 0, 0);
+    private bool _loading = true;
+    private string? _error, _search;
+
+    // Only once the page is live, so prerendering cannot start a second run.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _connection = await Connections.CurrentAsync();
+        if (_connection is { DbType: not "sqlite" }) await LoadAsync();
+        _loading = false;
+        StateHasChanged();
+        if (_connection is { DbType: not "sqlite" } && _analysis is null) await RunAsync();
+    }
+
+    private async Task RunAsync()
+    {
+        if (_running is not null) return;
+        _error = null;
+        _progress = new(AnalysisStep.ReadingTables, 0, 0);
+        using var running = _running = new CancellationTokenSource();
+        StateHasChanged();
+
+        var progress = new Progress<AnalysisProgress>(p =>
+        {
+            _progress = p;
+            StateHasChanged();
+        });
+        var decided = _analysis?.Result.Tables.Where(t => t.ChosenByUser is not null).ToList() ?? [];
+        var choices = new TableChoices(
+            decided.Where(t => t.ChosenByUser == true).Select(t => t.Name).ToHashSet(),
+            decided.Where(t => t.ChosenByUser == false).Select(t => t.Name).ToHashSet());
+        try
+        {
+            await Connections.AnalyseAsync(choices, progress, running.Token);
+            await LoadAsync();
+        }
+        catch (Exception) when (running.IsCancellationRequested)
+        {
+            _error = "Cancelled. Nothing was changed.";
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        finally
+        {
+            _running = null;
+            StateHasChanged();
+        }
+    }
+
+    private LinksEditor? _editor;
+
+    private async Task LoadAsync() => _analysis = await Connections.LatestAnalysisAsync();
+
+    private async Task ConfirmLinksAsync()
+    {
+        await _editor!.ConfirmAsync();
+        Navigation.NavigateTo("/suggest");
+    }
+
+    private async Task ChooseAsync(AnalysedTable table, bool chosen)
+    {
+        await Connections.SetChosenAsync(table.Name, chosen);
+        table.Chosen = chosen;
+        table.ChosenByUser = chosen;
+    }
+
+    private bool Matches(AnalysedTable table) =>
+        string.IsNullOrWhiteSpace(_search) || table.Name.Contains(_search, StringComparison.OrdinalIgnoreCase);
+
+    private static string Notes(AnalysedTable table) =>
+        table.Problem ?? table.LeftOut ??
+        (table.StatusColumns.Count > 0 ? $"Status-like: {string.Join(", ", table.StatusColumns)}" : "");
+
+    public void Dispose() => _running?.Cancel();
+}

@@ -1,0 +1,135 @@
+@page "/add"
+@attribute [Authorize(Roles = "Admin,Editor")]
+@using AIDashboards.Ai
+@inject ReviewService Reviews
+@inject AiSettingsService Settings
+@inject ConnectionService Connections
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Add a card</PageTitle>
+
+<PageHead Title="Add a card">
+    <Lead>Say what you want to keep an eye on. You confirm it before it appears.</Lead>
+</PageHead>
+
+<DatabasePicker />
+
+@if (_problem is { } problem)
+{
+    <section class="panel empty">
+        <p>@problem.Text</p>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="@problem.Link">@problem.Action</MudButton>
+    </section>
+}
+else if (_ready)
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+    }
+    <section class="panel narrow">
+        <h2>Describe it</h2>
+        <MudTextField T="string" Value="_text" ValueChanged="Changed" Immediate="true" Label="For example: orders over 5,000 not yet shipped"
+                      MaxLength="500" Lines="2" Disabled="_running is not null"
+                      HelperText="Your words, and the names, types and links of the chosen tables, are sent to the AI. No rows." />
+        @if (_running is not null)
+        {
+            <MudProgressLinear Indeterminate="true" Class="my-3" aria-label="Working" />
+            <MudButton Variant="Variant.Outlined" OnClick="() => _running.Cancel()">Cancel</MudButton>
+        }
+        else if (_preview is null)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@string.IsNullOrWhiteSpace(_text)"
+                       OnClick="PreviewAsync">Show what will be sent</MudButton>
+        }
+        else
+        {
+            <SentData Message="@_preview" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync">Send and create the card</MudButton>
+        }
+    </section>
+    <MudText Class="mt-4">
+        Or <MudLink Href="/suggest">ask what else your data supports</MudLink>.
+    </MudText>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "text")] public string? Start { get; set; }
+
+    private (string Text, string Link, string Action)? _problem;
+    private bool _ready;
+    private string? _text, _error, _preview;
+    private CancellationTokenSource? _running;
+
+    protected override void OnInitialized() => _text = Start;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        if (await Connections.CurrentAsync() is null or { DbType: "sqlite" })
+            _problem = ("The sample business has ready-made cards only. Connect your own database to add more.", "/connect", "Connect");
+        else if (await Connections.LatestAnalysisAsync() is null)
+            _problem = ("The database has not been studied yet.", "/analyse", "Study it");
+        else if (!(await Settings.GetAsync()).HasKey)
+            _problem = ("Add your AI key to describe cards.", "/ai", "AI settings");
+        else
+            _ready = true;
+        StateHasChanged();
+    }
+
+    // What was shown no longer matches, so it has to be shown again.
+    private void Changed(string? text) => (_text, _preview) = (text, null);
+
+    private async Task PreviewAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_text)) return;
+        _error = null;
+        try
+        {
+            _preview = (await Reviews.PrepareAsync(ownerText: _text.Trim())).Cards.User;
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_running is not null || string.IsNullOrWhiteSpace(_text)) return;
+        _error = null;
+        using var running = _running = new CancellationTokenSource();
+        try
+        {
+            if (await Reviews.SuggestAsync(running.Token, _text.Trim()) > 0)
+            {
+                Navigation.NavigateTo("/confirm");
+                return;
+            }
+            var (_, leftOut) = await Reviews.PendingAsync();
+            _error = leftOut.LastOrDefault() is { } idea
+                ? $"This cannot be done yet. {idea.Reason} If two tables belong together and the app did not see it, " +
+                  "add the link under Tables and links, then try again."
+                : "You already have that card.";
+        }
+        catch (Exception) when (running.IsCancellationRequested)
+        {
+            _error = "Cancelled.";
+        }
+        catch (AiException error)
+        {
+            _error = error.Message;
+        }
+        catch (Exception error)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        finally
+        {
+            _running = null;
+        }
+    }
+
+    public void Dispose() => _running?.Cancel();
+}

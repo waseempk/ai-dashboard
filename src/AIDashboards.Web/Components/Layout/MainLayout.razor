@@ -1,0 +1,80 @@
+@inherits LayoutComponentBase
+
+<MudThemeProvider Theme="AppTheme.Theme" />
+<MudPopoverProvider />
+<MudDialogProvider />
+
+<AuthorizeView>
+    <Authorized>
+        <div class="shell">
+            <nav class="rail" aria-label="Main">
+                <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>AI Dashboards</a>
+                @* On a phone the links fold behind this. A plain checkbox, so it opens without waiting for the server. *@
+                <input type="checkbox" id="menu" class="menu-toggle" aria-label="Menu" aria-controls="menu-links" />
+                <label for="menu" class="menu-button" aria-hidden="true">
+                    <MudIcon Icon="@Icons.Material.Filled.Menu" Class="open-icon" />
+                    <MudIcon Icon="@Icons.Material.Filled.Close" Class="close-icon" />
+                </label>
+                <div id="menu-links" class="rail-links" onclick="if (event.target.closest('a')) document.getElementById('menu').checked = false">
+                    <NavLink class="rail-link" href="/" Match="NavLinkMatch.All">
+                        <MudIcon Icon="@Icons.Material.Outlined.Checklist" />Today
+                    </NavLink>
+                    <AuthorizeView Roles="Admin,Editor" Context="editor">
+                        <NavLink class="rail-link" href="/add">
+                            <MudIcon Icon="@Icons.Material.Outlined.AddBox" />Add a card
+                        </NavLink>
+                        <NavLink class="rail-link" href="/suggest">
+                            <MudIcon Icon="@Icons.Material.Outlined.Lightbulb" />Suggest cards
+                        </NavLink>
+                        <NavLink class="rail-link" href="/share">
+                            <MudIcon Icon="@Icons.Material.Outlined.Group" />Share
+                        </NavLink>
+                    </AuthorizeView>
+                    <AuthorizeView Roles="Admin" Context="admin">
+                        <NavLink class="rail-link" href="/analyse">
+                            <MudIcon Icon="@Icons.Material.Outlined.TableChart" />Tables and links
+                        </NavLink>
+                        <NavLink class="rail-link" href="/connect">
+                            <MudIcon Icon="@Icons.Material.Outlined.Storage" />Databases
+                        </NavLink>
+                        <NavLink class="rail-link" href="/ai">
+                            <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" />AI settings
+                        </NavLink>
+                        <NavLink class="rail-link" href="/users">
+                            <MudIcon Icon="@Icons.Material.Outlined.ManageAccounts" />Users
+                        </NavLink>
+                    </AuthorizeView>
+                    <div class="rail-end">
+                        <NavLink class="rail-link" href="/help">
+                            <MudIcon Icon="@Icons.Material.Outlined.HelpOutline" />Help
+                        </NavLink>
+                        <NavLink class="rail-link" href="/account">
+                            <MudIcon Icon="@Icons.Material.Outlined.Person" />@context.User.Identity?.Name
+                        </NavLink>
+                        <form method="post" action="/logout">
+                            <AntiforgeryToken />
+                            <button type="submit" class="rail-link"><MudIcon Icon="@Icons.Material.Outlined.Logout" />Sign out</button>
+                        </form>
+                    </div>
+                </div>
+            </nav>
+            <main class="content">@Body</main>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <main class="signin">
+            <section class="signin-brand">
+                <span class="brand"><span class="brand-mark" aria-hidden="true"></span>AI Dashboards</span>
+                <p>Connect your database and see what needs attention today.</p>
+                <small>Runs on your computer and only reads your data.</small>
+            </section>
+            <section class="signin-form">@Body</section>
+        </main>
+    </NotAuthorized>
+</AuthorizeView>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>

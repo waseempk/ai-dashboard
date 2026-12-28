@@ -1,0 +1,90 @@
+[
+  {
+    "version": 1, "kind": "number", "category": "overdueMoney", "title": "Unpaid invoices", "noun": "Invoices",
+    "source": "Invoices",
+    "lookups": [{ "name": "cust", "table": "Customers", "on": ["CustomerId", "Id"] }],
+    "related": [
+      { "name": "paid", "table": "Payments", "on": ["Id", "InvoiceId"], "sum": "Amount",
+        "filters": [{ "field": "IsVoided", "op": "=", "value": false }] },
+      { "name": "credited", "table": "CreditNotes", "on": ["Id", "InvoiceId"], "sum": "Amount" }
+    ],
+    "computed": [{ "name": "balance", "expr": ["InvoiceTotal", "-", "paid", "-", "credited"] }],
+    "filters": [
+      { "field": "balance", "op": ">", "value": 0 },
+      { "field": "DueDate", "op": "<", "value": { "date": "today" } },
+      { "field": "StatusId", "op": "notIn", "value": [1, 5] },
+      { "field": "IsDeleted", "op": "=", "value": false },
+      { "field": "cust.IsTest", "op": "=", "value": false }
+    ],
+    "measures": [{ "name": "owed", "fn": "sum", "of": "balance" }],
+    "currency": "CurrencyCode",
+    "ageFrom": "DueDate",
+    "detail": ["InvoiceNo", "cust.Name", "DueDate", "balance", "CurrencyCode"]
+  },
+  {
+    "version": 1, "kind": "number", "category": "overdueWork", "title": "Late shipments", "noun": "Shipments",
+    "source": "Shipments",
+    "filters": [
+      { "field": "ShippedDate", "op": "isNull" },
+      { "field": "PromisedDate", "op": "<", "value": { "date": "today" } },
+      { "field": "CancelledDate", "op": "isNull" }
+    ],
+    "measures": [{ "name": "count", "fn": "count" }],
+    "ageFrom": "PromisedDate",
+    "detail": ["ShipmentNo", "PromisedDate"]
+  },
+  {
+    "version": 1, "kind": "number", "category": "waitingWork", "title": "Pending orders", "noun": "Orders",
+    "source": "Orders",
+    "lookups": [{ "name": "cust", "table": "Customers", "on": ["CustomerId", "Id"] }],
+    "filters": [
+      { "field": "Status", "op": "in", "value": ["NEW", "PICKING"] },
+      { "field": "cust.IsTest", "op": "=", "value": false }
+    ],
+    "measures": [{ "name": "count", "fn": "count" }],
+    "ageFrom": "OrderDate",
+    "detail": ["OrderNo", "cust.Name", "OrderDate", "Status"]
+  },
+  {
+    "version": 1, "kind": "table", "category": "lowStock", "title": "Low stock", "noun": "Products",
+    "source": "Products",
+    "filters": [
+      { "field": "StockQty", "op": "<", "value": { "field": "ReorderLevel" } },
+      { "field": "IsDiscontinued", "op": "=", "value": false }
+    ],
+    "measures": [{ "name": "count", "fn": "count" }],
+    "detail": ["Name", "StockQty", "ReorderLevel"]
+  },
+  {
+    "version": 1, "kind": "line", "category": "insight", "title": "Monthly sales", "noun": "Invoices",
+    "source": "Invoices",
+    "lookups": [{ "name": "cust", "table": "Customers", "on": ["CustomerId", "Id"] }],
+    "filters": [
+      { "field": "StatusId", "op": "notIn", "value": [1, 5] },
+      { "field": "IsDeleted", "op": "=", "value": false },
+      { "field": "cust.IsTest", "op": "=", "value": false },
+      { "field": "InvoiceDate", "op": ">=", "value": { "date": "startOfMonth", "offsetMonths": -11 } },
+      { "field": "InvoiceDate", "op": "<=", "value": { "date": "today" } }
+    ],
+    "measures": [{ "name": "sales", "fn": "sum", "of": "InvoiceTotal" }],
+    "groupBy": { "field": "InvoiceDate", "bucket": "month" },
+    "currency": "CurrencyCode",
+    "detail": ["InvoiceNo", "cust.Name", "InvoiceDate", "InvoiceTotal", "CurrencyCode"]
+  },
+  {
+    "version": 1, "kind": "bar", "category": "insight", "title": "Top customers", "noun": "Invoices",
+    "source": "Invoices",
+    "lookups": [{ "name": "cust", "table": "Customers", "on": ["CustomerId", "Id"] }],
+    "filters": [
+      { "field": "StatusId", "op": "notIn", "value": [1, 5] },
+      { "field": "IsDeleted", "op": "=", "value": false },
+      { "field": "cust.IsTest", "op": "=", "value": false },
+      { "field": "InvoiceDate", "op": ">=", "value": { "date": "startOfMonth", "offsetMonths": -11 } }
+    ],
+    "measures": [{ "name": "sales", "fn": "sum", "of": "InvoiceTotal" }],
+    "groupBy": { "field": "cust.Name", "key": "CustomerId" },
+    "currency": "CurrencyCode",
+    "limit": 5,
+    "detail": ["InvoiceNo", "cust.Name", "InvoiceDate", "InvoiceTotal", "CurrencyCode"]
+  }
+]

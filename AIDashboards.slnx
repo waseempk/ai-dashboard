@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AIDashboards.Ai/AIDashboards.Ai.csproj" />
+    <Project Path="src/AIDashboards.Core/AIDashboards.Core.csproj" />
+    <Project Path="src/AIDashboards.Data/AIDashboards.Data.csproj" />
+    <Project Path="src/AIDashboards.Db.MySql/AIDashboards.Db.MySql.csproj" />
+    <Project Path="src/AIDashboards.Db.Postgres/AIDashboards.Db.Postgres.csproj" />
+    <Project Path="src/AIDashboards.Db.Sqlite/AIDashboards.Db.Sqlite.csproj" />
+    <Project Path="src/AIDashboards.Db.SqlServer/AIDashboards.Db.SqlServer.csproj" />
+    <Project Path="src/AIDashboards.Db/AIDashboards.Db.csproj" />
+    <Project Path="src/AIDashboards.Web/AIDashboards.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AIDashboards.UnitTests/AIDashboards.UnitTests.csproj" />
+  </Folder>
+</Solution>

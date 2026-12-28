@@ -1,0 +1,36 @@
+@using AIDashboards.Core
+
+@* The judgement numbers of a card, changed directly and without the AI. *@
+@if (_limits.Count > 0)
+{
+    <section class="box">
+        <h3>Limits you can change</h3>
+        @foreach (var limit in _limits)
+        {
+            <div class="limit">
+                <MudNumericField T="decimal" Value="_values[limit.Key]" ValueChanged="v => _values[limit.Key] = v" Label="@limit.Label"
+                                 Variant="Variant.Outlined" Margin="Margin.Dense" HideSpinButtons="true" />
+                <MudButton Variant="Variant.Outlined" Disabled="@(Busy || _values[limit.Key] == limit.Value)"
+                           OnClick="() => Changed.InvokeAsync((limit.Key, _values[limit.Key]))">Save</MudButton>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public CardDefinition Definition { get; set; } = null!;
+    [Parameter] public EventCallback<(string Key, decimal Value)> Changed { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    private List<CardLimit> _limits = [];
+    private Dictionary<string, decimal> _values = [];
+
+    protected override void OnParametersSet()
+    {
+        var limits = Limits.Of(Definition);
+        // What is being typed is kept until the card itself changes.
+        if (limits.SequenceEqual(_limits)) return;
+        _limits = limits;
+        _values = limits.ToDictionary(l => l.Key, l => l.Value);
+    }
+}

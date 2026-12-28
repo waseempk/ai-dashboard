@@ -1,0 +1,33 @@
+@inject ConnectionService Connections
+@inject NavigationManager Navigation
+
+@* Which database the next cards are about. Hidden while there is only one. *@
+@if (_all.Count > 1)
+{
+    <div class="date-filter" role="group" aria-label="Database">
+        <span>Database:</span>
+        @foreach (var database in _all)
+        {
+            <button type="button" class="@(database.Id == _current ? "on" : null)" aria-pressed="@(database.Id == _current ? "true" : "false")"
+                    @onclick="() => ChooseAsync(database.Id)">@database.Name</button>
+        }
+    </div>
+}
+
+@code {
+    private List<ConnectionInfo> _all = [];
+    private int? _current;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _all = await Connections.ListAsync();
+        _current = (await Connections.CurrentAsync())?.Id;
+    }
+
+    private async Task ChooseAsync(int id)
+    {
+        await Connections.SelectAsync(id);
+        // Everything on the page is about one database, so the page starts again.
+        Navigation.Refresh(forceReload: true);
+    }
+}

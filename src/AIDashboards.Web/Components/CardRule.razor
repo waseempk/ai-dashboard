@@ -1,0 +1,45 @@
+@using AIDashboards.Core
+
+@* A card's rule as a list, used wherever the owner reads how a number is made. *@
+<section class="box">
+    <h3>What is counted</h3>
+    @if (Conditions.Count == 0)
+    {
+        <p>Every one of your @Definition.Noun.ToLowerInvariant().</p>
+    }
+    else
+    {
+        <p>@Display.Capital(Definition.Noun): counted only when all of these are true.</p>
+        <ul>
+            @foreach (var condition in Conditions)
+            {
+                <li>@Display.Capital(condition)</li>
+            }
+        </ul>
+    }
+    @foreach (var measure in Definition.Measures.Where(m => m.Fn is "sum" or "avg" && m.Of is not null))
+    {
+        <p>@(measure.Fn == "sum" ? "Adds up" : "Averages"): @RuleText.Words(measure.Of!).</p>
+    }
+    @if (Definition.GroupBy is { } group)
+    {
+        <p>Grouped by @(group.Bucket ?? RuleText.Words(group.Field)).</p>
+    }
+    @if (Definition.Currency is not null)
+    {
+        <p>Each currency is shown separately.</p>
+    }
+    @if (Definition.Watch is not null)
+    {
+        <p>@RuleText.Watched(Definition).</p>
+    }
+    @if (Definition.Limit is { } limit)
+    {
+        <p>Only the top @limit are shown.</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CardDefinition Definition { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<string> Conditions { get; set; } = [];
+}
