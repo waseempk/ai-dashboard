@@ -1,7 +1,24 @@
 # AI Dashboards
 
-Connect a business database and see what needs attention today.
+Connect a business database and see what needs attention today: unpaid invoices, late shipments, orders waiting, low
+stock, and how sales are going. It runs on your own Windows computer, opens in the browser, and only reads your database.
+
 The design is in [docs/](docs/00-summary.md).
+
+## What it does
+
+- **Cards.** The AI suggests them from table and column names, and you approve each one. The app writes the query itself,
+  and shows the rule in plain words and the records behind every number.
+- **Trends.** Monthly charts, how a card moved over the last 90 days, and a comparison with a week ago.
+- **Several databases** on one dashboard: SQL Server, PostgreSQL, MySQL and MariaDB.
+- **People.** Each person has a sign-in, the databases they may use, and their own dashboard. Cards are shared with their
+  records or as totals only, and can be moved to another person.
+- **Records as CSV**, for a spreadsheet.
+- **For administrators.** An audit log, a monthly limit on AI spending, and backup and restore as one file.
+- **Light and dark**, following the computer or chosen under your account.
+
+What is sent to the AI is listed in [docs/04-ai-design.md](docs/04-ai-design.md#what-is-sent-to-the-ai), and how the data is
+protected in [docs/06-security.md](docs/06-security.md).
 
 ## Status
 
@@ -9,21 +26,17 @@ Milestones 1 to 7 of [the build plan](docs/07-build-plan.md) are built, with the
 
 - The AI part has only been run against stand-ins, never the real service.
 - The installer has been built but never run, so the Windows service, its account and upgrading an installed copy
-  are untested.
+  are untested. It has to be built again for the latest changes.
 - The installer is not signed. That needs a certificate.
 - No pilot with real users yet.
+- There are no alerts or daily emails yet.
 
-Works with SQL Server, PostgreSQL, MySQL and MariaDB. Tested with LocalDB, PostgreSQL 17, MySQL 8.4 and MariaDB 11.4.
+What is done and what is left is in [the task list](docs/08-tasks.md).
+
+Tested with SQL Server LocalDB, PostgreSQL 17, MySQL 8.4 and MariaDB 11.4.
 
 Card suggestions need your own Claude or OpenAI API key, entered under **AI settings** in the app. Requests are billed
 by the provider.
-
-The app upgrades its own database at start-up. After changing `AppDbContext`, add a migration:
-
-    dotnet tool restore
-    dotnet ef migrations add <Name> --project src/AIDashboards.Data
-
-Before it changes the database it copies it to `app.db.before-upgrade-<time>` in the same folder. The last five are kept.
 
 ## Run
 
@@ -32,7 +45,16 @@ Needs the .NET 10 SDK.
     dotnet run --project src/AIDashboards.Web --launch-profile http
 
 Open http://localhost:5141, choose a password, then "Try with sample data".
-In development, data is kept in `.data/`. Delete that folder to start again.
+In development, data is kept in `.data/`. Delete that folder to start again: cards, connections and older copies go too.
+
+## The app's own database
+
+The app upgrades its own database at start-up. After changing `AppDbContext`, add a migration:
+
+    dotnet tool restore
+    dotnet ef migrations add <Name> --project src/AIDashboards.Data
+
+Before it changes the database it copies it to `app.db.before-upgrade-<time>` in the same folder. The last five are kept.
 
 ## Sample shop database
 
@@ -42,8 +64,9 @@ invoices, with dates relative to the day you run it. It stops if `ShopDemo` alre
     sqlcmd -S "(localdb)\MSSQLLocalDB" -E -b -i sample/ecommerce.sql
 
 At the end it prints what a correct dashboard should show that day, so you can check your cards against it. In the app,
-connect to that server and database, leaving user name and password empty. Your Windows login can change data, so the
-app warns you; tick the box to continue, or create the read-only login shown on the same screen.
+connect to that server and database, leaving user name and password empty. Your Windows login is
+usually an administrator of LocalDB, so the app warns you: type the name of the database to continue, or create the
+read-only login shown on the same screen.
 
 ## Test
 
@@ -75,6 +98,18 @@ Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 The setup file is written to `artifacts/`. It installs a Windows service named `AIDashboards` that answers only on
 http://localhost:5140 and keeps its data in `C:\ProgramData\AIDashboards`. Pass `-SignTool` once there is a certificate.
+
+## Open it to other computers
+
+This needs HTTPS and a certificate. The app does not start with a plain http address that other computers can reach, and
+writes the reason to `startup-error.txt` in the data folder. The address and certificate go into `settings.json` in that
+folder. **Help** in the app, under "People and sharing", has the steps.
+
+## Backup and moving to another computer
+
+Under **Settings**, then **Backup**, an administrator saves everything as one file, and restores it on this or another
+computer. Database passwords and AI keys are not in the file, so type them again after a move. The file does hold card
+totals, names and password hashes, so keep it safe. A copy of the data folder itself does not open on another computer.
 
 ## Lost administrator password
 
