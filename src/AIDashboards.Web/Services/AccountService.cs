@@ -59,8 +59,12 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         await using var db = await factory.CreateDbContextAsync();
         if (await db.Users.AnyAsync()) return null;
         var user = New(userName, userName, password, UserRole.Admin);
+        await using var transaction = await db.Database.BeginTransactionAsync();
         db.Users.Add(user);
         await db.SaveChangesAsync();
+        Audit.Add(db, new Me(user.Id, user.UserName, user.Role), AuditKind.People, $"Made the first administrator, {user.UserName}");
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return user;
     }
 
@@ -86,6 +90,15 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
             return user is not null &&
                    Hasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
         });
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            if (ok)
+            {
+                Audit.Add(db, new Me(user!.Id, user.UserName, user.Role), AuditKind.SignIn, "Signed in");
+                await db.SaveChangesAsync();
+            }
+            else await Audit.FailedSignInAsync(db, await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.UserName == name));
+        }
         return ok ? user : null;
     }
 
@@ -124,6 +137,7 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         await using var db = await factory.CreateDbContextAsync();
         if (await db.Users.AnyAsync(u => u.UserName == name)) return "That user name is taken.";
         db.Users.Add(New(name, displayName, password, role));
+        Audit.Add(db, by, AuditKind.People, $"Added {name} as {role}");
         await db.SaveChangesAsync();
         return null;
     }
@@ -135,13 +149,16 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         if (userId == by.Id) return "You cannot change your own role or switch yourself off.";
         await using var db = await factory.CreateDbContextAsync();
         var user = await db.Users.SingleAsync(u => u.Id == userId);
+        if (user.Role != role) Audit.Add(db, by, AuditKind.People, $"Changed {user.UserName} from {user.Role} to {role}");
+        if (user.Active != active) Audit.Add(db, by, AuditKind.People, $"Switched {user.UserName} {(active ? "on" : "off")}");
         (user.Role, user.Active, user.Stamp) = (role, active, Guid.NewGuid().ToString("N"));
         await db.SaveChangesAsync();
         return null;
     }
 
     /// <summary>An administrator sets anyone's password. Others need their old one, checked by the caller.</summary>
-    public async Task<string?> SetPasswordAsync(Me by, int userId, string password)
+    /// <param name="how">Added to the audit log.</param>
+    public async Task<string?> SetPasswordAsync(Me by, int userId, string password, string how = "")
     {
         if (userId != by.Id) Require(by);
         if (password.Length < MinimumLength) return $"The password needs at least {MinimumLength} characters.";
@@ -149,6 +166,7 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         var user = await db.Users.SingleAsync(u => u.Id == userId);
         user.PasswordHash = Hasher.HashPassword(user, password);
         user.Stamp = Guid.NewGuid().ToString("N");
+        Audit.Add(db, by, AuditKind.People, $"Set {(userId == by.Id ? "their own password" : $"the password of {user.UserName}")}{how}");
         await db.SaveChangesAsync();
         return null;
     }

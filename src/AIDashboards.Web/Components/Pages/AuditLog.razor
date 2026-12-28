@@ -1,0 +1,98 @@
+@page "/audit"
+@attribute [Authorize(Roles = "Admin")]
+@using System.Globalization
+@inject AuditService Log
+@inject AccountService Accounts
+
+<PageTitle>Audit log</PageTitle>
+
+<PageHead Title="Audit log">
+    <Lead>Who signed in, and who changed people, sharing, databases or AI settings. It cannot be edited here. Entries are removed after @Audit.DaysKept days.</Lead>
+</PageHead>
+
+<div class="date-filter" role="group" aria-label="Show">
+    <label>About
+        <select @onchange="e => SetAsync(() => _kind = Enum.TryParse<AuditKind>(e.Value?.ToString(), out var kind) ? kind : null)">
+            <option value="">Everything</option>
+            @foreach (var (kind, text) in Kinds)
+            {
+                <option value="@kind">@text</option>
+            }
+        </select>
+    </label>
+    <label>Who
+        <select @onchange="e => SetAsync(() => _user = int.TryParse(e.Value?.ToString(), out var id) ? id : null)">
+            <option value="">Everyone</option>
+            @foreach (var user in _users)
+            {
+                <option value="@user.Id">@user.UserName</option>
+            }
+        </select>
+    </label>
+    <label>From <input type="date" @onchange="e => SetAsync(() => _from = Day(e))" /></label>
+    <label>To <input type="date" @onchange="e => SetAsync(() => _to = Day(e))" /></label>
+</div>
+
+@if (_entries is null)
+{
+    <MudProgressLinear Indeterminate="true" aria-label="Loading" />
+}
+else if (_entries.Count == 0)
+{
+    <p class="muted">Nothing was recorded for this choice.</p>
+}
+else
+{
+    <table class="grid">
+        <thead><tr><th>When</th><th>Who</th><th>About</th><th>What</th></tr></thead>
+        <tbody>
+            @foreach (var entry in _entries)
+            {
+                <tr @key="entry.Id">
+                    <td>@DateTime.SpecifyKind(entry.Utc, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture)</td>
+                    <td>@Name(entry)</td>
+                    <td>@Kinds.First(k => k.Item1 == entry.Kind).Item2</td>
+                    <td>@entry.What@(entry.Times > 1 ? $", {entry.Times} times in ten minutes" : "")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (_total > _entries.Count)
+    {
+        <MudButton Variant="Variant.Outlined" OnClick="() => SetAsync(() => _take += 100, false)">Show older (@((_total - _entries.Count).ToString("N0")) more)</MudButton>
+    }
+}
+
+@code {
+    private static readonly (AuditKind, string)[] Kinds =
+    [
+        (AuditKind.SignIn, "Sign-in"), (AuditKind.People, "People"), (AuditKind.Sharing, "Sharing"),
+        (AuditKind.Databases, "Databases"), (AuditKind.Ai, "AI settings"),
+    ];
+
+    private List<AuditEntry>? _entries;
+    private List<UserInfo> _users = [];
+    private int _total, _take = 100;
+    private AuditKind? _kind;
+    private int? _user;
+    private DateOnly? _from, _to;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _users = await Accounts.ListAsync();
+        await SetAsync(() => { });
+    }
+
+    private async Task SetAsync(Action change, bool restart = true)
+    {
+        if (restart) _take = 100;
+        change();
+        (_entries, _total) = await Log.ListAsync(_kind, _user, _from, _to, _take);
+    }
+
+    // The user name is unique, where two people can have the same full name.
+    private string Name(AuditEntry entry) => _users.FirstOrDefault(u => u.Id == entry.UserId)?.UserName ?? entry.Who;
+
+    private static DateOnly? Day(ChangeEventArgs change) =>
+        DateOnly.TryParseExact(change.Value?.ToString(), "yyyy-MM-dd", out var day) ? day : null;
+}

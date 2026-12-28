@@ -287,6 +287,19 @@ public sealed class DashboardServiceTests
         app.Signed = admin;
         await app.Connections.RemoveAsync(database);
         Assert.Empty(await app.Connections.AccessAsync());
+
+        var name = app.Database.Name;
+        var log = new AuditService(app, app);
+        var (entries, total) = await log.ListAsync(AuditKind.Databases);
+        Assert.Equal(total, entries.Count);
+        Assert.Equal([$"Removed {name} and its cards", $"Let eve use {name}", $"Stopped eve using {name}", $"Let eve use {name}"],
+            entries.Take(4).Select(e => e.What));
+        Assert.Equal((editor.Id, "\"Live\" with sam: totals"), (entries = (await log.ListAsync(userId: editor.Id)).Entries) is [var one] ? (one.UserId, one.What) : default);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        Assert.Equal(0, (await log.ListAsync(to: today.AddDays(-1))).Total);
+        Assert.Equal((1, true), ((await log.ListAsync(from: today, take: 1)).Entries.Count, (await log.ListAsync(from: today, take: 1)).Total > 1));
+        app.Signed = editor;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => log.ListAsync());
     }
 
     [SqlServerFact]

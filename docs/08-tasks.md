@@ -20,7 +20,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | Needs you |
 | 11 | [Access per database](#11-access-per-database) | Security | Medium | Done |
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | Done |
-| 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
+| 13 | [Audit log](#13-audit-log) | Security | Medium | Done |
 | 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
 | 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
@@ -231,6 +231,10 @@ shared before the upgrade keep their records.
 - Sign-ins (good and failed), user, role, password, sharing, connection and AI setting changes are recorded with who and when.
 - No passwords, keys or data values are recorded.
 - Administrators can read and filter it in the app. Nobody can edit it there. Old entries are removed after a set time.
+
+**Result (28 December 2026).** A new **Audit log** page for administrators, with filters for subject, person and dates. Entries are saved
+together with the change they describe and removed after 365 days. Repeated failed sign-ins are one entry with a count, and a
+user name that does not exist is not written down, because people type passwords there by mistake.
 
 ### 14. Stronger consent for logins that can write
 

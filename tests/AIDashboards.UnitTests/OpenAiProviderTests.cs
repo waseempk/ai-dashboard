@@ -132,5 +132,10 @@ public sealed class AiSettingsTests : IDisposable, IDbContextFactory<AppDbContex
         Assert.IsType<OpenAiProvider>(await settings.ProviderAsync());
         Assert.Equal(OpenAiSettings.DefaultModel, (await settings.GetAsync()).Model);
         Assert.True((await settings.GetAsync(AiProviders.Claude)).HasKey);
+
+        await using var log = CreateDbContext();
+        var said = await log.Audit.Select(a => a.What).ToListAsync();
+        Assert.Equal([true, false, true], said.Select(s => s.Contains("new key")));
+        Assert.DoesNotContain(said, s => s.Contains("test-key"));
     }
 }

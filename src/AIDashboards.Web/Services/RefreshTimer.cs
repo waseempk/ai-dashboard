@@ -14,11 +14,17 @@ public sealed class RefreshTimer(
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         DateTime? attempted = null;
+        DateTime cleaned = default;
         do
         {
             try
             {
                 await using var db = await factory.CreateDbContextAsync(stopping);
+                if (cleaned != DateTime.UtcNow.Date)
+                {
+                    await Audit.CleanAsync(db, DateTime.UtcNow, stopping);
+                    cleaned = DateTime.UtcNow.Date;
+                }
                 var minutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(stopping);
                 var last = await DashboardService.OldestRefreshAsync(db, stopping);
                 // With no cards, or one that cannot be saved, the last attempt counts too.

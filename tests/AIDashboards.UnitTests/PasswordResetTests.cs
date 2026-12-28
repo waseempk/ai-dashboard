@@ -52,6 +52,40 @@ public sealed class PasswordResetTests : IDisposable, IDbContextFactory<AppDbCon
     }
 
     [Fact]
+    public async Task The_audit_log_says_who_and_when_and_holds_no_password()
+    {
+        var boss = new Me((await StartAsync()).Id, "boss", UserRole.Admin);
+        await _accounts.AddAsync(boss, "eve", "Eve", "first-password", UserRole.Editor);
+        var eve = (await _accounts.ListAsync()).Single(u => u.UserName == "eve").Id;
+        await _accounts.ChangeAsync(boss, eve, UserRole.Viewer, false);
+        // Nothing changed, so there is nothing to record.
+        await _accounts.ChangeAsync(boss, eve, UserRole.Viewer, false);
+        await _accounts.SetPasswordAsync(boss, eve, "second-password");
+        await _accounts.CheckAsync("eve", "second-password");
+        await _accounts.CheckAsync("my-secret-typed-here", "x");
+        await _accounts.CheckAsync("another", "x");
+        await _accounts.CheckAsync("boss", Old);
+        Assert.Equal(0, await RunAsync(null, New, New));
+
+        await using var db = CreateDbContext();
+        var log = await db.Audit.OrderBy(a => a.Id).ToListAsync();
+        Assert.Equal(
+        [
+            "Made the first administrator, boss", "Added eve as Editor", "Changed eve from Editor to Viewer", "Switched eve off",
+            "Set the password of eve", "Sign-in failed", "Sign-in failed", "Signed in",
+            "Set their own password with the reset-password command",
+        ], log.Select(a => a.What));
+        Assert.Equal([(eve, 1), (null, 2)], log.Where(a => a.What == "Sign-in failed").Select(a => (a.UserId, a.Times)));
+        Assert.DoesNotContain(log, a => (a.Who + a.What).Contains("secret") || a.What.Contains("-password\""));
+        Assert.All(log, a => Assert.InRange(a.Utc, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow));
+
+        await Audit.CleanAsync(db, DateTime.UtcNow.AddDays(Audit.DaysKept - 1));
+        Assert.Equal(log.Count, await db.Audit.CountAsync());
+        await Audit.CleanAsync(db, DateTime.UtcNow.AddDays(Audit.DaysKept + 1));
+        Assert.Equal(0, await db.Audit.CountAsync());
+    }
+
+    [Fact]
     public async Task A_short_or_mistyped_password_changes_nothing()
     {
         await StartAsync();

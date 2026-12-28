@@ -35,7 +35,7 @@ public sealed class AiSettingsService(
     /// <summary>An empty key keeps the saved one.</summary>
     public async Task SaveAsync(string provider, string model, string? key, bool fallbacks)
     {
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
         if (provider != AiProviders.OpenAi) provider = AiProviders.Claude;
         await using var db = await factory.CreateDbContextAsync();
         var rows = await db.AiSettings.ToListAsync();
@@ -49,6 +49,7 @@ public sealed class AiSettingsService(
         row.Model = string.IsNullOrWhiteSpace(model) ? AiProviders.DefaultModel(provider) : model.Trim();
         row.Fallbacks = fallbacks;
         if (!string.IsNullOrWhiteSpace(key)) row.ProtectedApiKey = _protector.Protect(key.Trim());
+        Audit.Add(db, me, AuditKind.Ai, $"Saved {provider} with model {row.Model}{(string.IsNullOrWhiteSpace(key) ? "" : " and a new key")}");
         await db.SaveChangesAsync();
     }
 

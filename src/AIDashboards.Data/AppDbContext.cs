@@ -84,6 +84,21 @@ public sealed class AiCall
     public string Outcome { get; set; } = "";
 }
 
+public enum AuditKind { SignIn, People, Sharing, Databases, Ai }
+
+/// <summary>Who did what and when. Never a password, a key or a value from a connected database.</summary>
+public sealed class AuditEntry
+{
+    public int Id { get; set; }
+    public DateTime Utc { get; set; }
+    /// <summary>Null when a sign-in was tried with a name that does not exist.</summary>
+    public int? UserId { get; set; }
+    public string Who { get; set; } = "";
+    public AuditKind Kind { get; set; }
+    public string What { get; set; } = "";
+    public int Times { get; set; } = 1;
+}
+
 /// <summary>What the owner told the app, so it is not asked again.</summary>
 public sealed class Answer
 {
@@ -159,6 +174,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AiSetting> AiSettings => Set<AiSetting>();
     public DbSet<AiCall> AiCalls => Set<AiCall>();
     public DbSet<Answer> Answers => Set<Answer>();
+    public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -171,6 +187,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<Card>().HasMany(c => c.Places).WithOne().HasForeignKey(p => p.CardId);
         model.Entity<CardPlace>().HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId);
         model.Entity<CardPlace>().HasIndex(p => new { p.UserId, p.CardId }).IsUnique();
+        model.Entity<AuditEntry>().HasIndex(a => a.Utc);
         model.Entity<ConnectionAccess>().HasKey(a => new { a.UserId, a.ConnectionId });
         model.Entity<ConnectionAccess>().HasOne<AppUser>().WithMany().HasForeignKey(a => a.UserId);
         model.Entity<ConnectionAccess>().HasOne<Connection>().WithMany().HasForeignKey(a => a.ConnectionId);

@@ -73,6 +73,7 @@ public sealed class DashboardService(
             var connection = new Connection { Name = "Sample business", DbType = "sqlite", ProtectedSettings = _protector.Protect(file) };
             await using var transaction = await db.Database.BeginTransactionAsync();
             db.Connections.Add(connection);
+            Audit.Add(db, me, AuditKind.Databases, "Added the sample business");
             await db.SaveChangesAsync();
 
             var order = 0;
@@ -561,9 +562,11 @@ public sealed class DashboardService(
 
     public async Task SetRefreshMinutesAsync(int minutes)
     {
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
         await using var db = await factory.CreateDbContextAsync();
         await db.Connections.ExecuteUpdateAsync(c => c.SetProperty(x => x.RefreshMinutes, minutes));
+        Audit.Add(db, me, AuditKind.Databases, minutes == 0 ? "Turned timed refresh off" : $"Set timed refresh to every {minutes} minutes");
+        await db.SaveChangesAsync();
     }
 
     private async Task RequireOnDashboardAsync(int cardId, bool rows = false)
@@ -714,14 +717,22 @@ public sealed class DashboardService(
         await using var db = await factory.CreateDbContextAsync();
         var users = await db.Users.Where(u => u.Active && u.Id != me.Id).ToDictionaryAsync(u => u.Id);
         var ids = wanted.Keys.ToList();
-        var cards = await Access.Own(db, me).Include(c => c.Places).Where(c => ids.Contains(c.Id)).ToListAsync();
+        var cards = await Access.Own(db, me).Include(c => c.Places).Include(c => c.Versions).Where(c => ids.Contains(c.Id)).ToListAsync();
         foreach (var card in cards)
         {
             var section = card.Places.FirstOrDefault(p => p.UserId == me.Id)?.Section ?? "";
-            db.CardPlaces.RemoveRange(card.Places.Where(p => users.ContainsKey(p.UserId) && !wanted[card.Id].ContainsKey(p.UserId)));
+            void Record(int id, string what) =>
+                Audit.Add(db, me, AuditKind.Sharing, $"\"{Current(card).Title}\" with {users[id].UserName}: {what}");
+            foreach (var gone in card.Places.Where(p => users.ContainsKey(p.UserId) && !wanted[card.Id].ContainsKey(p.UserId)).ToList())
+            {
+                db.CardPlaces.Remove(gone);
+                Record(gone.UserId, "no longer shared");
+            }
             foreach (var (id, withRows) in wanted[card.Id].Where(w => users.ContainsKey(w.Key)))
             {
-                if (card.Places.FirstOrDefault(p => p.UserId == id) is { } there)
+                var there = card.Places.FirstOrDefault(p => p.UserId == id);
+                if (there is null || there.WithRows != withRows) Record(id, withRows ? "totals and records" : "totals");
+                if (there is not null)
                 {
                     there.WithRows = withRows;
                     continue;
