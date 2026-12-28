@@ -1,0 +1,15 @@
+@inject NavigationManager Navigation
+
+@* Links to pages that belong together. The page that is open is marked. *@
+<nav class="tabs" aria-label="@Label">
+    @foreach (var (href, text) in Items)
+    {
+        var here = $"/{SiteMap.Section(Navigation)}" == href;
+        <a href="@href" class="@(here ? "on" : null)" aria-current="@(here ? "page" : null)">@text</a>
+    }
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<(string Href, string Text)> Items { get; set; } = [];
+}

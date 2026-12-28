@@ -140,7 +140,7 @@ Clicking a card opens its rows: search, sort, and "Showing first 1,000 of 4,210"
 ## 5. Add more
 
 ```
-|  Add a card                                      |
+|  Add cards                                       |
 |  Your data supports:                             |
 |  [Monthly sales] [Top customers]                 |
 |  [Sales by product] [New customers]              |

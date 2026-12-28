@@ -10,11 +10,13 @@
 @inject ICurrentUser Current
 @implements IDisposable
 
-<PageTitle>Suggest cards</PageTitle>
+<PageTitle>Add cards</PageTitle>
 
-<PageHead Title="Suggest cards">
+<PageHead Title="Add cards">
     <Lead>Tell the app what your business is, step by step. You correct it, then it builds the cards.</Lead>
 </PageHead>
+
+<Tabs Label="Ways to add cards" Items="SiteMap.AddCards" />
 
 <DatabasePicker />
 

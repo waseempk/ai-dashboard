@@ -32,7 +32,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
 | | **P2: improvements** | | | |
 | 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | Done |
-| 24 | [Simpler menu](#24-simpler-menu) | UX | Low | To do |
+| 24 | [Simpler menu](#24-simpler-menu) | UX | Low | Done |
 | 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | To do |
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
 | 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
@@ -352,6 +352,10 @@ phone the first card starts at 307 pixels, and all of it is on the first screen,
 
 **Done when** Databases, Tables and links, AI settings and Users sit under one Settings entry, and "Add a card" and
 "Suggest cards" are one page with two choices.
+
+**Result (28 December 2026).** The menu for an administrator went from ten entries to five. **Settings** opens Databases, with tabs for Tables and links,
+AI settings, Users, Audit log and Backup. **Add cards** has two tabs, "Describe a card" and "Let the AI suggest". All
+addresses still work.
 
 ### 25. Shorter first setup
 
