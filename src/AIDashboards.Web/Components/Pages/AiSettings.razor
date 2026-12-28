@@ -69,6 +69,30 @@
     </aside>
 </div>
 
+<section class="panel narrow">
+    <h2>Monthly limit</h2>
+    <p>
+        Checked before every request, for everyone. This month so far: about <strong>@Money(_limit.Spent)</strong>, and
+        <strong>@_limit.Unknown</strong> of unknown cost, because they failed or the model has no known price.
+    </p>
+    @if (_limit.Reached)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">The limit is reached. Nobody can use the AI until next month, or until you raise it.</MudAlert>
+    }
+    <div class="fields">
+        <MudNumericField T="decimal?" @bind-Value="_dollars" Label="US dollars a month" HelperText="Leave empty for no limit" Min="0" Max="100000"
+                         HideSpinButtons="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <MudNumericField T="int" @bind-Value="_unknown" Label="Requests of unknown cost a month" Min="0" Max="100000" Disabled="@(_dollars is null)"
+                         HideSpinButtons="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+    </div>
+    <p class="muted">An estimate from list prices. The request that reaches the limit is still finished, so the bill can be a little higher. Also set a limit at your provider.</p>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveLimitAsync">Save limit</MudButton>
+    @if (_limitSaved)
+    {
+        <span class="ml-3" role="status">Saved.</span>
+    }
+</section>
+
 <h2>What was sent, and what it cost</h2>
 <DateFilter Period="@_period" From="_from" To="_to" Changed="SetDatesAsync" />
 <div class="tiles">
@@ -119,6 +143,10 @@ else if (_usage.Requests > _usage.Latest.Count)
     private bool _hasKey, _activeHasKey, _fallbacks = true, _busy;
     private Severity _severity;
     private AiUsage _usage = new([], 0, 0, 0, 0, 0, 0);
+    private AiLimitInfo _limit = new(null, AiSettingsService.DefaultUnknownCost, 0, 0);
+    private decimal? _dollars;
+    private int _unknown = AiSettingsService.DefaultUnknownCost;
+    private bool _limitSaved;
     private string _period = DatePeriods.Today;
     private DateOnly? _from, _to;
 
@@ -144,6 +172,20 @@ else if (_usage.Requests > _usage.Latest.Count)
     {
         await LoadAsync(null);
         await LoadUsageAsync();
+        await LoadLimitAsync();
+    }
+
+    private async Task LoadLimitAsync()
+    {
+        _limit = await Settings.LimitAsync();
+        (_dollars, _unknown) = (_limit.Dollars, _limit.UnknownCost);
+    }
+
+    private async Task SaveLimitAsync()
+    {
+        await Settings.SetLimitAsync(_dollars, _unknown);
+        await LoadLimitAsync();
+        _limitSaved = true;
     }
 
     private async Task LoadAsync(string? provider)

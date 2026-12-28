@@ -115,6 +115,77 @@ public sealed class AiSettingsTests : IDisposable, IDbContextFactory<AppDbContex
 
     public void Dispose() => File.Delete(_file);
 
+    private sealed class PaidAi(string model, long tokens) : IAiProvider
+    {
+        public int Asked;
+        public TaskCompletionSource Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<AiReply> CompleteAsync(AiRequest request, CancellationToken cancel = default)
+        {
+            Interlocked.Increment(ref Asked);
+            await Reply.Task.WaitAsync(cancel);
+            return tokens == 0 ? throw new AiException("Failed") : new AiReply("{}", model, tokens, 0);
+        }
+    }
+
+    [Fact]
+    public async Task The_monthly_limit_stops_requests_before_they_are_sent()
+    {
+        int connection;
+        await using (var db = CreateDbContext())
+        {
+            await AppDatabase.UpgradeAsync(db);
+            var added = new Connection { Name = "Shop", DbType = "sqlserver" };
+            db.Connections.Add(added);
+            await db.SaveChangesAsync();
+            connection = added.Id;
+            // Last month does not count.
+            db.AiCalls.Add(new AiCall { ConnectionId = connection, Utc = DateTime.UtcNow.AddDays(-32), Model = "claude-opus-5-6", InputTokens = 100_000_000 });
+            await db.SaveChangesAsync();
+        }
+        var settings = new AiSettingsService(this, new EphemeralDataProtectionProvider(), new Admin());
+        var request = new AiRequest("Test", "", "", new Dictionary<string, System.Text.Json.JsonElement>());
+        async Task<PaidAi> AskAsync(string model, long tokens)
+        {
+            var ai = new PaidAi(model, tokens);
+            ai.Reply.SetResult();
+            await settings.Recorded(ai, connection).CompleteAsync(request);
+            return ai;
+        }
+
+        // Without a limit nothing is stopped. One million tokens in cost four dollars.
+        await AskAsync("claude-opus-5-6", 1_000_000);
+        await settings.SetLimitAsync(8, 2);
+        Assert.Equal(new AiLimitInfo(8, 2, 4, 0), await settings.LimitAsync());
+        await AskAsync("claude-opus-5-6", 1_000_000);
+        var unsent = new PaidAi("claude-opus-5-6", 1);
+        var refused = await Assert.ThrowsAsync<AiException>(() => settings.Recorded(unsent, connection).CompleteAsync(request));
+        Assert.Equal((0, false), (unsent.Asked, refused.Retry));
+        Assert.Equal("This month's AI limit of $8.00 is reached. Nothing was sent. An administrator can raise it under AI settings.", refused.Message);
+
+        // A model without a price, and a failure, are counted by number.
+        await settings.SetLimitAsync(100, 2);
+        await AskAsync("a-new-model", 5);
+        await Assert.ThrowsAsync<AiException>(() => AskAsync("claude-opus-5-6", 0));
+        Assert.Contains("2 AI requests of unknown cost", (await Assert.ThrowsAsync<AiException>(() => AskAsync("claude-opus-5-6", 1))).Message);
+
+        // Sent together, with room for two more: only two go out.
+        await settings.SetLimitAsync(100, 4);
+        var together = new PaidAi("claude-opus-5-6", 10);
+        var sent = Enumerable.Range(0, 5).Select(_ => settings.Recorded(together, connection).CompleteAsync(request)).ToList();
+        while (sent.Count(t => t.IsFaulted) < 3) await Task.Delay(20).WaitAsync(TimeSpan.FromSeconds(20));
+        together.Reply.SetResult();
+        await Task.WhenAll(sent).ContinueWith(_ => { });
+        Assert.Equal((2, 2), (together.Asked, sent.Count(t => t.IsCompletedSuccessfully)));
+        // Their cost is known now, so the places are free again.
+        Assert.Equal(2, (await settings.LimitAsync()).Unknown);
+
+        await settings.SetLimitAsync(null, 0);
+        await AskAsync("claude-opus-5-6", 1);
+        await using var end = CreateDbContext();
+        Assert.Empty(await end.AiCalls.Where(c => c.Outcome == "Sent, no reply yet").ToListAsync());
+    }
+
     [Fact]
     public async Task Each_service_keeps_its_own_key_and_the_last_saved_is_used()
     {

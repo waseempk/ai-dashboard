@@ -22,7 +22,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | Done |
 | 13 | [Audit log](#13-audit-log) | Security | Medium | Done |
 | 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | Done |
-| 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
+| 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | Done |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
 | 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | To do |
 | 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | To do |
@@ -257,6 +257,10 @@ each server again once a day and puts a change in the audit log. A built-in read
 - An administrator can set a monthly limit. It is checked before each request.
 - Requests to a model with no known price are counted by number, so they cannot pass unnoticed.
 - The message says who can raise the limit.
+
+**Result (28 December 2026).** AI settings has a monthly limit in dollars and one for requests of unknown cost (failed, or a model
+with no known price). Both are checked before every request, also when several are sent at once. The request that reaches the
+limit is still finished, so the bill can be a little higher. Removing a database also removes its spending from the count.
 
 ### 16. Alerts and a daily digest
 

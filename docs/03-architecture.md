@@ -212,6 +212,7 @@ Asked for by the owner; teams and roles were out of scope in the first brief.
 - **Sharing** puts a card on chosen people's dashboards. They see the same results, read with the app's database login. `CardPlace.WithRows` says whether the owner also shared the records and the query; new shares start with totals only, and shares from before kept their records. The service refuses both, so hiding them on the page is not the protection.
 - **Several databases.** Each card reads one. No query joins two.
 - **AI.** A full round of suggestions is three requests: attention analyst, trends analyst, reviewer. The reviewer gets the same names and the proposals, no rows or results. The app's own checks still decide.
+- **Monthly AI limit.** One limit for the app, in estimated dollars, with a second one for requests whose cost is not known. Every request is saved before it is sent, under a lock that also checks the limit, so requests sent together are all counted. The request that reaches the limit is finished. Removing a database removes its record of requests, and so what they cost.
 - **Network.** Unchanged: only this computer by default. Opening it needs HTTPS, `Urls` and `AllowedHosts`.
 
 ## Guided card setup (25 December 2026)

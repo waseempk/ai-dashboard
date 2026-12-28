@@ -58,6 +58,23 @@ namespace AIDashboards.Data.Migrations
                     b.ToTable("AiCalls");
                 });
 
+            modelBuilder.Entity("AIDashboards.Data.AiLimit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Dollars")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UnknownCost")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiLimits");
+                });
+
             modelBuilder.Entity("AIDashboards.Data.AiSetting", b =>
                 {
                     b.Property<int>("Id")

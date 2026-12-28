@@ -167,7 +167,7 @@ a.kpi-main:hover { text-decoration: none; }
 .date-filter button { font: inherit; font-size: .875rem; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: .3rem .85rem; cursor: pointer; }
 .date-filter button.on { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; }
 .date-filter label { display: inline-flex; gap: .4rem; align-items: center; margin-left: .5rem; font-size: .875rem; }
-.date-filter input { font: inherit; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: 6px; }
+.date-filter input, .date-filter select { font: inherit; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: 6px; }
 table.grid { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); margin: .25rem 0 1rem; font-size: .875rem; }
 table.grid th { background: #f0f3f4; text-align: left; }
 table.grid th, table.grid td { padding: .4rem .65rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }

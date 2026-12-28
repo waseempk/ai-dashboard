@@ -75,6 +75,15 @@ public sealed class AiSetting
     public bool Fallbacks { get; set; } = true;
 }
 
+/// <summary>What may be spent on AI in one calendar month. One row, or none without a limit.</summary>
+public sealed class AiLimit
+{
+    public int Id { get; set; }
+    public decimal Dollars { get; set; }
+    /// <summary>How many requests of unknown cost are allowed: they failed, or the model has no known price.</summary>
+    public int UnknownCost { get; set; }
+}
+
 /// <summary>One request to the AI, kept so the owner can see what was sent. Never holds the key.</summary>
 public sealed class AiCall
 {
@@ -178,6 +187,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SchemaSnapshot> Snapshots => Set<SchemaSnapshot>();
     public DbSet<AiSetting> AiSettings => Set<AiSetting>();
     public DbSet<AiCall> AiCalls => Set<AiCall>();
+    public DbSet<AiLimit> AiLimits => Set<AiLimit>();
     public DbSet<Answer> Answers => Set<Answer>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
