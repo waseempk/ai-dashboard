@@ -332,6 +332,8 @@ table.grid select, table.grid input[type=password] { font: inherit; padding: .2r
 .steps .done button { cursor: pointer; color: var(--action); }
 .steps .on button { background: var(--action); border-color: var(--action); color: var(--on-action); }
 .goal { display: flex; gap: .75rem; align-items: baseline; padding: .5rem 0; cursor: pointer; }
+.more { margin: .75rem 0; }
+.more summary { cursor: pointer; color: var(--action); }
 .check-figure { font: 650 2rem/1.2 var(--display); font-variant-numeric: tabular-nums; }
 
 /* Sign in */

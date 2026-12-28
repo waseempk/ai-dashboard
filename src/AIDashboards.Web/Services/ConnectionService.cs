@@ -326,6 +326,61 @@ public sealed class ConnectionService(
         await db.SaveChangesAsync(cancel);
     }
 
+    /// <summary>Studies the database again with the tables chosen the way they were: for the topics, or by score.</summary>
+    public async Task StudyAgainAsync(IProgress<AnalysisProgress> progress, CancellationToken cancel) =>
+        await AnalyseAsync(await ChoicesAsync(false), progress, cancel);
+
+    /// <summary>Studies the tables of the topics that are ticked in the saved profile.</summary>
+    public async Task StudyTopicsAsync(CancellationToken cancel) =>
+        await AnalyseAsync(await ChoicesAsync(true), new Progress<AnalysisProgress>(), cancel);
+
+    /// <summary>Makes a table into a topic and studies it with what it points to.</summary>
+    public async Task AddTopicAsync(string name, string table, CancellationToken cancel)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        if (await ProfileAsync() is not { } profile || !profile.Entities.Any(e => e.Use))
+        {
+            // Without topics the tables are chosen by score, and one topic must not replace all of them.
+            await SetChosenAsync(table, true);
+            await StudyAgainAsync(new Progress<AnalysisProgress>(), cancel);
+            return;
+        }
+        profile.Add(name, table);
+        await SaveProfileAsync(profile);
+        await StudyTopicsAsync(cancel);
+    }
+
+    /// <summary>In words for the owner, or null for a table that is used.</summary>
+    public static string? WhyNotUsed(AnalysedTable table, AnalysisResult analysis, BusinessProfile? profile)
+    {
+        if (table.Chosen) return null;
+        if (table.ChosenByUser == false && !analysis.MarkedBySetup) return "Turned off by hand";
+        if (table.LeftOut is not null) return table.LeftOut;
+        var topics = profile?.Entities.Where(e => e.Tables.Contains(table.Name)).ToList() ?? [];
+        if (topics.Any(e => e.Use)) return "There was no room: the most important tables of each topic are used";
+        if (topics.Count > 0) return $"Belongs to \"{topics[0].Name}\", which is not ticked";
+        return analysis.MarkedBySetup || analysis.Tables.Any(t => t.ForTopic) ? "Not part of a ticked topic" : "Other tables looked more important";
+    }
+
+    private async Task<TableChoices> ChoicesAsync(bool forTopics)
+    {
+        var last = (await LatestAnalysisAsync())?.Result ?? new AnalysisResult();
+        var (tables, marked) = (last.Tables, last.MarkedBySetup);
+        var topics = forTopics || marked || tables.Any(t => t.ForTopic)
+            ? (await ProfileAsync())?.Entities.Where(e => e.Use).ToList() ?? [] : [];
+        var byHand = marked && topics.Count > 0 ? [] : tables;
+
+        // A topic added by hand is the later decision about its table.
+        var added = topics.Where(e => e.ByHand).SelectMany(e => e.Tables).ToHashSet();
+        var removed = byHand.Where(t => t.ChosenByUser == false && !added.Contains(t.Name)).Select(t => t.Name).ToHashSet();
+        added.UnionWith(byHand.Where(t => t.ChosenByUser == true).Select(t => t.Name));
+        return new TableChoices(added, removed)
+        {
+            Topics = topics.Select(e => (IReadOnlyList<string>)e.Tables).ToList(),
+            Links = topics.Count == 0 ? [] : (await LinksAsync([])).Select(l => (l.FromTable, l.ToTable)).ToList(),
+        };
+    }
+
     internal IServerProvider Provider(Connection connection) => DatabaseKinds.Get(connection.DbType).Open(
         JsonSerializer.Deserialize<ServerSettings>(_protector.Unprotect(connection.ProtectedSettings))!, connection.TimeZone);
 
@@ -364,9 +419,9 @@ public sealed class ConnectionService(
     }
 
     /// <summary>What the app understands about the current database's business, or null before the first time.</summary>
-    public async Task<BusinessProfile?> ProfileAsync()
+    public async Task<BusinessProfile?> ProfileAsync(int? connectionId = null)
     {
-        var id = (await CurrentAsync())?.Id;
+        var id = connectionId ?? (await CurrentAsync())?.Id;
         await using var db = await factory.CreateDbContextAsync();
         var row = await db.Answers.AsNoTracking().FirstOrDefaultAsync(a => a.ConnectionId == id && a.Topic == ProfileTopic);
         return row is null ? null : JsonSerializer.Deserialize<BusinessProfile>(row.AnswerJson);

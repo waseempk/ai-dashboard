@@ -23,16 +23,26 @@
 {
     <MudProgressLinear Indeterminate="true" aria-label="Loading" />
 }
-else if (_first is not null && Current is null && _others > 0)
+else if (_first is not null && Current is null && _rest.Count > 0)
 {
     <section class="panel narrow">
         <h2>@(_hadFirst ? "That is a start" : "The AI needs a few answers")</h2>
         <p>
             @(_hadFirst ? "The cards you approved are on your dashboard." : "No card could be proposed without asking you something first.")
-            @(_others == 1 ? "1 more card is waiting." : $"{_others} more cards are waiting.") Some ask a short question about your data.
+            @(_rest.Count == 1 ? "1 more card is waiting." : $"{_rest.Count} more cards are waiting.") Some ask a short question about your data.
         </p>
+        @if (_rest.DistinctBy(TopicOf).Count() > 1)
+        {
+            <p>What do you want to look at next?</p>
+            <div class="actions">
+                @foreach (var topic in _rest.GroupBy(TopicOf))
+                {
+                    <MudButton Variant="Variant.Outlined" OnClick="() => ShowAsync(topic)">@topic.Key (@topic.Count())</MudButton>
+                }
+            </div>
+        }
         <div class="actions">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ShowOthersAsync">Go on with the others</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => ShowAsync(_rest)">Go on with all of them</MudButton>
             @if (_hadFirst)
             {
                 <MudButton Variant="Variant.Outlined" Href="/">See the dashboard</MudButton>
@@ -247,6 +257,19 @@ else
     </section>
 }
 
+@if (_cards is not null)
+{
+    @if (_added is not null)
+    {
+        <MudAlert Severity="Severity.Success" Class="my-3">
+            "@_added" was added.
+            <MudLink Href="@($"/add?text={Uri.EscapeDataString($"What needs attention in {_added}")}")">Ask for one card about it</MudLink>, or
+            <MudLink Href="/suggest?step=3">get new suggestions</MudLink>, which replace the cards still waiting.
+        </MudAlert>
+    }
+    <TablesUsed Added="a => _added = a.Name" />
+}
+
 @if (_leftOut.Count > 0)
 {
     <section class="box ideas">
@@ -270,16 +293,17 @@ else
     private CardPreview? _preview;
     private int _index;
     private bool _busy, _fixing;
-    private string? _error, _text, _date;
+    private string? _error, _text, _date, _added;
     private readonly CancellationTokenSource _leaving = new();
 
     [SupplyParameterFromQuery(Name = "card")] public int? CardId { get; set; }
     [SupplyParameterFromQuery] public bool Edit { get; set; }
-    /// <summary>After the first setup: only the cards that need no answers, then a choice to go on.</summary>
+    /// <summary>After a round of suggestions: only the cards that need no answers, then a choice to go on.</summary>
     [SupplyParameterFromQuery] public bool First { get; set; }
     private HashSet<int>? _first;
     private bool _hadFirst;
-    private int _others;
+    /// <summary>The waiting cards that are not being shown.</summary>
+    private List<ProposedCard> _rest = [];
 
     private ProposedCard? Current => _cards is { Count: > 0 } ? _cards[_index] : null;
 
@@ -310,9 +334,8 @@ else
             (_cards, _leftOut) = await Reviews.PendingAsync();
             if (_first is not null)
             {
-                var all = _cards.Count;
+                _rest = _cards.Where(c => !_first.Contains(c.Id)).ToList();
                 _cards = _cards.Where(c => _first.Contains(c.Id)).ToList();
-                _others = all - _cards.Count;
             }
             _index = _cards.Count == 0 ? 0 : _index % _cards.Count;
             _preview = null;
@@ -385,7 +408,11 @@ else
         await Reviews.RemoveAsync(id, unsure ? $"Not known: {question.Text}" : $"You answered no: {question.Text}");
     });
 
-    private Task ConfirmAsync() => DoAsync(() => Reviews.ConfirmAsync(Current!.Id));
+    private Task ConfirmAsync() => DoAsync(async () =>
+    {
+        await Reviews.ConfirmAsync(Current!.Id);
+        _hadFirst = true;
+    });
 
     private Task RemoveAsync() => DoAsync(() => Reviews.RemoveAsync(Current!.Id));
 
@@ -399,9 +426,11 @@ else
         return DoAsync(() => Task.CompletedTask);
     }
 
-    private Task ShowOthersAsync()
+    private static string TopicOf(ProposedCard card) => card.Topic.Length > 0 ? card.Topic : Capital(RuleText.Words(card.Definition.Source));
+
+    private Task ShowAsync(IEnumerable<ProposedCard> cards)
     {
-        _first = null;
+        (_first, _index) = (cards.Select(c => c.Id).ToHashSet(), 0);
         return DoAsync(() => Task.CompletedTask);
     }
 

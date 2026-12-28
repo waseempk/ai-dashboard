@@ -120,6 +120,26 @@ public sealed class CardSuggesterTests
     }
 
     [SqlServerFact]
+    public async Task A_strong_link_is_used_without_asking_and_named_on_the_card()
+    {
+        using var s = await Study.RunAsync();
+        var sure = s.Analysis.Links.Select(l => l.FromColumn == "cust_id" ? l with { Strong = true } : l).ToList();
+        var card = Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, sure, Context, Nothing)).Cards);
+        Assert.Equal(["values"], card.Questions.Select(q => q.Kind));
+        Assert.Contains("Orders are matched to customers by \"cust_id\". The app worked this out from your data.", card.Assumptions);
+
+        // One that nobody confirmed is asked about, and one the database declares needs no words.
+        var asked = Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, s.Analysis.Links, Context, Nothing)).Cards);
+        Assert.Empty(asked.Assumptions);
+        Assert.StartsWith("Does \"cust_id\" in orders say which one of customers it belongs to?", asked.Questions[1].Text);
+        var declared = s.Analysis.Links.Select(l => l with { Inferred = false }).ToList();
+        Assert.Empty(Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, declared, Context, Nothing)).Cards).Assumptions);
+    }
+
+    [SqlServerFact]
     public async Task Understanding_the_database_keeps_only_real_tables_and_sends_names_only()
     {
         using var s = await Study.RunAsync();
@@ -136,6 +156,64 @@ public sealed class CardSuggesterTests
         Assert.Single(orders.Tables);
         Assert.True(Assert.Single(profile.Goals).Use);
         Assert.StartsWith("<database_tables>", ai.Sent[0].User);
+    }
+
+    [SqlServerFact]
+    public async Task Only_the_first_five_topics_are_ticked_and_a_ticked_one_is_never_hidden()
+    {
+        using var s = await Study.RunAsync();
+        var named = string.Join(",", Enumerable.Range(1, 8).Select(i => $$"""{"name":"Topic {{i}}","description":"","tables":["t1"]}"""));
+        // One that names no real table does not take a place.
+        var ai = new FakeAi($$"""{"systemType":"Shop","summary":"","entities":[{"name":"Ghosts","description":"","tables":["t99"]},{{named}}],"goals":[]}""");
+        var profile = await new CardSuggester(s.Provider, ai).UnderstandAsync(s.Structure, s.Analysis.Tables);
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5"], profile.Entities.Where(e => e.Use).Select(e => e.Name));
+        var (first, more) = profile.Topics();
+        Assert.Equal(5, first.Count);
+        Assert.Equal(["Topic 6", "Topic 7", "Topic 8"], more.Select(e => e.Name));
+
+        profile.Entities[0].Use = false;
+        profile.Entities[7].Use = true;
+        // As it is after it was saved and opened again.
+        profile = JsonSerializer.Deserialize<BusinessProfile>(JsonSerializer.Serialize(profile))!;
+        (first, more) = profile.Topics();
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5", "Topic 8"], first.Select(e => e.Name));
+        Assert.Equal(["Topic 6", "Topic 7"], more.Select(e => e.Name));
+    }
+
+    [Fact]
+    public async Task In_a_large_database_the_ai_sees_every_name_first_and_then_the_columns_of_its_choice()
+    {
+        // VBAK has the lowest score of a thousand.
+        var names = Enumerable.Range(1, 999).Select(i => $"Filler{i}").Append("VBAK").ToList();
+        var structure = new DatabaseStructure(names.Select(n => Make.Table(n, 10, Make.Id($"Key_{n}"))).ToList(), []);
+        var analysed = names.Select((n, i) => new AnalysedTable { Name = n, Score = 1000 - i, LeftOut = n == "Filler5" ? "Empty" : null }).ToList();
+        var ai = new FakeAi("""{"tables":["t999","t70000","t999"]}""",
+            """{"systemType":"ERP","summary":"","entities":[{"name":"Orders","description":"","tables":["t61"]}],"goals":[]}""");
+
+        var profile = await new CardSuggester(null!, ai).UnderstandAsync(structure, analysed);
+
+        Assert.Equal(["VBAK"], profile.Entities.Single().Tables);
+        Assert.Equal(["Choose tables", "Understand database"], ai.Sent.Select(r => r.Purpose));
+        Assert.Contains("\"t999 VBAK\"", ai.Sent[0].User);
+        Assert.DoesNotContain("Key_", ai.Sent[0].User);
+        Assert.DoesNotContain("Filler5\"", ai.Sent[0].User);
+        Assert.Equal(ai.Sent[0].User, CardSuggester.NamesRequest(analysed)!.Value.Request.User);
+
+        // The second holds the best ones and the choice, up to the limit, and nothing that could not be read before.
+        static List<string> Sent(AiRequest request) => JsonDocument.Parse(request.User.Split('\n')[1]).RootElement.GetProperty("tables")
+            .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToList();
+        var described = Sent(ai.Sent[1]);
+        Assert.Equal(CardSuggester.SelectionCandidates, described.Count);
+        Assert.Contains("Key_VBAK", ai.Sent[1].User);
+        Assert.Contains("Filler60", described);
+        Assert.Empty(described.Except(Sent(CardSuggester.UnderstandRequest(structure, analysed).Request)));
+
+        // A small database takes one request.
+        Assert.Null(CardSuggester.NamesRequest(analysed.Take(201)));
+        ai = new FakeAi("""{"systemType":"ERP","summary":"","entities":[{"name":"Orders","description":"","tables":["t1"]}],"goals":[]}""");
+        await new CardSuggester(null!, ai).UnderstandAsync(structure, analysed.Take(201).ToList());
+        Assert.Single(ai.Sent);
     }
 
     /// <summary>Answers nobody until both analysts have asked, so it passes only if they ask at the same time.</summary>

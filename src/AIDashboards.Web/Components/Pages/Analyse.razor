@@ -2,7 +2,6 @@
 @attribute [Authorize(Roles = "Admin")]
 @using AIDashboards.Db
 @inject ConnectionService Connections
-@inject NavigationManager Navigation
 @implements IDisposable
 
 <PageTitle>Tables and links</PageTitle>
@@ -61,7 +60,7 @@ else
         }
         <div class="d-flex align-center mb-3">
             <MudText>
-                @found.Tables.Count tables and views found, @found.Tables.Count(t => t.Chosen) chosen.
+                Used @found.Tables.Count(t => t.Chosen).ToString("N0") of @found.Tables.Count.ToString("N0") tables and views.
                 Studied @analysis.TakenUtc.ToLocalTime().ToString("dd MMM, HH:mm").
             </MudText>
             <MudSpacer />
@@ -69,13 +68,11 @@ else
         </div>
 
         <section class="panel">
-            <h2>Are these links right?</h2>
-            <p>Cards are built on how your tables connect. Untick anything that looks wrong.</p>
-            <LinksEditor @ref="_editor" @key="analysis.TakenUtc" />
+            <h2>How your tables connect</h2>
+            <p>Cards are built on these links. You do not have to check them: the app asks when it is not sure and a card needs one. Untick a link that is wrong, and new cards will not use it. Cards you already have stay as they are.</p>
+            <LinksEditor @key="analysis.TakenUtc" />
             <div class="actions">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">
-                    Confirm links and suggest cards
-                </MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suggest">Suggest cards</MudButton>
             </div>
         </section>
 
@@ -143,13 +140,9 @@ else
             _progress = p;
             StateHasChanged();
         });
-        var decided = _analysis?.Result.Tables.Where(t => t.ChosenByUser is not null).ToList() ?? [];
-        var choices = new TableChoices(
-            decided.Where(t => t.ChosenByUser == true).Select(t => t.Name).ToHashSet(),
-            decided.Where(t => t.ChosenByUser == false).Select(t => t.Name).ToHashSet());
         try
         {
-            await Connections.AnalyseAsync(choices, progress, running.Token);
+            await Connections.StudyAgainAsync(progress, running.Token);
             await LoadAsync();
         }
         catch (Exception) when (running.IsCancellationRequested)
@@ -167,15 +160,9 @@ else
         }
     }
 
-    private LinksEditor? _editor;
+    private AIDashboards.Ai.BusinessProfile? _profile;
 
-    private async Task LoadAsync() => _analysis = await Connections.LatestAnalysisAsync();
-
-    private async Task ConfirmLinksAsync()
-    {
-        await _editor!.ConfirmAsync();
-        Navigation.NavigateTo("/suggest");
-    }
+    private async Task LoadAsync() => (_analysis, _profile) = (await Connections.LatestAnalysisAsync(), await Connections.ProfileAsync());
 
     private async Task ChooseAsync(AnalysedTable table, bool chosen)
     {
@@ -187,8 +174,8 @@ else
     private bool Matches(AnalysedTable table) =>
         string.IsNullOrWhiteSpace(_search) || table.Name.Contains(_search, StringComparison.OrdinalIgnoreCase);
 
-    private static string Notes(AnalysedTable table) =>
-        table.Problem ?? table.LeftOut ??
+    private string Notes(AnalysedTable table) =>
+        table.Problem ?? ConnectionService.WhyNotUsed(table, _analysis!.Value.Result, _profile) ??
         (table.StatusColumns.Count > 0 ? $"Status-like: {string.Join(", ", table.StatusColumns)}" : "");
 
     public void Dispose() => _running?.Cancel();

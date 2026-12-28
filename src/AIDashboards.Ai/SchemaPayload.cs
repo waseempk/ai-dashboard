@@ -56,7 +56,7 @@ public sealed class SchemaPayload
 
         var joins = links
             .Where(l => columnIds.ContainsKey((l.FromTable, l.FromColumn)) && columnIds.ContainsKey((l.ToTable, l.ToColumn)))
-            .Select(l => new { from = columnIds[(l.FromTable, l.FromColumn)], to = columnIds[(l.ToTable, l.ToColumn)], inferred = l.Inferred })
+            .Select(l => new { from = columnIds[(l.FromTable, l.FromColumn)], to = columnIds[(l.ToTable, l.ToColumn)], inferred = l.Doubtful })
             .ToList();
 
         Json = JsonSerializer.Serialize(new { tables, links = joins });

@@ -178,6 +178,13 @@ public sealed class DashboardServiceTests
         Assert.Contains(link, await app.Connections.LinksAsync([]));
         await app.Connections.DecideLinksAsync([(link, false)]);
         Assert.Empty(await app.Connections.LinksAsync([link]));
+
+        // Refused stays refused however sure the app is, and confirming takes the doubt away.
+        var guess = new AIDashboards.Db.Link("Orders", "CustomerId", "Customers", "Id", true, 100) { Strong = true };
+        await app.Connections.DecideLinksAsync([(guess, false)]);
+        Assert.Empty(await app.Connections.LinksAsync([guess]));
+        await app.Connections.DecideLinksAsync([(guess with { Strong = false }, true)]);
+        Assert.False(Assert.Single(await app.Connections.LinksAsync([guess with { Strong = false }])).Doubtful);
     }
 
     [SqlServerFact]
@@ -621,6 +628,39 @@ public sealed class DashboardServiceTests
         Assert.Equal([3, 5, 6], ReviewService.Confident(
             [Card(1, answer: null), Card(2, warning: "Slow"), Card(3), Card(4, live: true), Card(5), Card(6), Card(7)]).Select(c => c.Id));
         Assert.Empty(ReviewService.Confident([Card(1, answer: null)]));
+
+        // Two at most about one thing, and the order stays.
+        Assert.Equal([1, 2, 5], ReviewService.Confident([.. new[] { "Invoices", "Invoices", "Invoices", "Invoices", "Orders", "Stock" }
+            .Select((topic, i) => Card(i + 1) with { Topic = topic })]).Select(c => c.Id));
+        Assert.Equal([1, 2], ReviewService.Confident([.. Enumerable.Range(1, 3).Select(i => Card(i) with { Topic = "Invoices" })]).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void Money_at_risk_comes_first_and_tables_no_longer_used_last()
+    {
+        static AIDashboards.Ai.Suggestion Card(string title, CardCategory category, string source = "Used") =>
+            new(new CardDefinition { Title = title, Category = category, Source = source }, [], [], new AiCard());
+        AIDashboards.Db.AnalysedTable Table(string name, int year) => new() { Name = name, Newest = new DateOnly(year, 5, 1) };
+
+        var ordered = ReviewService.Ordered(
+            [
+                Card("Trend", CardCategory.Insight), Card("Old debts", CardCategory.OverdueMoney, "Dead"), Card("Late", CardCategory.OverdueWork),
+                Card("Waiting", CardCategory.WaitingWork, "Unknown"), Card("Debts", CardCategory.OverdueMoney), Card("Debts 2", CardCategory.OverdueMoney),
+            ],
+            // Contracts end in the future, which does not make the others old.
+            [Table("Used", 2026), Table("Dead", 2019), Table("Contracts", 2040)], new DateOnly(2026, 6, 15));
+        Assert.Equal(["Debts", "Debts 2", "Late", "Trend", "Waiting", "Old debts"], ordered.Select(c => c.Definition.Title));
+    }
+
+    [SqlServerFact]
+    public async Task A_waiting_card_knows_what_it_is_about()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        await app.ProposeAsync("Orders waiting");
+        Assert.Equal("", (await app.Reviews.PendingAsync()).Cards.Single().Topic);
+        await app.Connections.SaveProfileAsync(new AIDashboards.Ai.BusinessProfile { Entities = [new("Sales", "", ["Other", "Orders"])] });
+        Assert.Equal("Sales", (await app.Reviews.PendingAsync()).Cards.Single().Topic);
     }
 
     [SqlServerFact]
@@ -806,6 +846,101 @@ public sealed class DashboardServiceTests
         Assert.Contains("\"values:waiting Orders.Status\":[\"NEW\"]", await SentAsync());
         await app.Connections.ShareValuesAsync(false);
         Assert.DoesNotContain("NEW", await SentAsync());
+    }
+
+    [SqlServerFact]
+    public async Task Topics_decide_which_tables_are_studied_and_choices_by_hand_are_kept()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        app.Database.Sql("""
+            CREATE TABLE Customers (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Customers VALUES (1, 'a');
+            CREATE TABLE Machines (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Machines VALUES (1, 'a');
+            CREATE TABLE Staff (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Staff VALUES (1, 'a');
+            CREATE TABLE Rooms (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Rooms VALUES (1, 'a');
+            ALTER TABLE Orders ADD CustomerId int REFERENCES Customers(Id);
+            """);
+        async Task<string> ChosenAsync() => string.Join(" ",
+            (await app.Connections.LatestAnalysisAsync())!.Value.Result.Tables.Where(t => t.Chosen).Select(t => t.Name).Order());
+        Task AgainAsync() => app.Connections.StudyAgainAsync(new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+
+        // Without topics the app chooses by score.
+        await AgainAsync();
+        Assert.Equal("Customers Machines Orders Rooms Staff", await ChosenAsync());
+
+        var profile = new AIDashboards.Ai.BusinessProfile
+        {
+            Entities = [new("Orders", "", ["Orders"]), new("Machines", "", ["Machines"]) { Use = false }, new("Rooms", "", ["Rooms"]) { ByHand = true }],
+        };
+        await app.Connections.SaveProfileAsync(profile);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Customers Orders Rooms", await ChosenAsync());
+
+        // Chosen and refused by hand, both kept by another round and by studying again.
+        await app.Connections.SetChosenAsync("Staff", true);
+        await app.Connections.SetChosenAsync("Customers", false);
+        await AgainAsync();
+        Assert.Equal("Orders Rooms Staff", await ChosenAsync());
+        profile.Entities[1].Use = true;
+        await app.Connections.SaveProfileAsync(profile);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Machines Orders Rooms Staff", await ChosenAsync());
+
+        // The setup of an earlier version marked every table as decided. That is not a choice by hand.
+        await app.Connections.AnalyseAsync(new AIDashboards.Db.TableChoices(new HashSet<string> { "Orders" },
+            new HashSet<string> { "Customers", "Machines", "Rooms", "Staff" }), new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Customers Machines Orders Rooms", await ChosenAsync());
+    }
+
+    [SqlServerFact]
+    public async Task A_table_that_was_not_used_says_why_and_can_become_a_topic()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        app.Database.Sql("""
+            CREATE TABLE Machines (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Machines VALUES (1, 'a');
+            CREATE TABLE Parts (Id int PRIMARY KEY, MachineId int REFERENCES Machines(Id)); INSERT INTO Parts VALUES (1, 1);
+            CREATE TABLE Regions (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Regions VALUES (1, 'a');
+            CREATE TABLE Staff (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Staff VALUES (1, 'a');
+            CREATE TABLE Refunds (Id int PRIMARY KEY);
+            """);
+        async Task<string?> WhyAsync(string table)
+        {
+            var result = (await app.Connections.LatestAnalysisAsync())!.Value.Result;
+            return ConnectionService.WhyNotUsed(result.Tables.Single(t => t.Name == table), result, await app.Connections.ProfileAsync());
+        }
+
+        // Without topics a table is only added to the others.
+        await app.Connections.StudyAgainAsync(new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        await app.Connections.AddTopicAsync("Refunds", "Refunds", default);
+        Assert.Null(await app.Connections.ProfileAsync());
+        Assert.Null(await WhyAsync("Refunds"));
+        Assert.Null(await WhyAsync("Staff"));
+        await app.Connections.AnalyseAsync(null, new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        Assert.Equal("Empty", await WhyAsync("Refunds"));
+
+        await app.Connections.SaveProfileAsync(new AIDashboards.Ai.BusinessProfile
+        {
+            Entities = [new("Orders", "", ["Orders"]), new("Areas", "", ["Regions"]) { Use = false }],
+        });
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Null(await WhyAsync("Orders"));
+        Assert.Equal("Belongs to \"Areas\", which is not ticked", await WhyAsync("Regions"));
+        Assert.Equal("Not part of a ticked topic", await WhyAsync("Parts"));
+        await app.Connections.SetChosenAsync("Staff", false);
+        Assert.Equal("Turned off by hand", await WhyAsync("Staff"));
+
+        // What it points to comes with it, and a topic that was there is ticked, not made twice.
+        await app.Connections.AddTopicAsync("Spare parts", "Parts", default);
+        Assert.Null(await WhyAsync("Parts"));
+        Assert.Null(await WhyAsync("Machines"));
+        await app.Connections.AddTopicAsync("Regions", "Regions", default);
+        Assert.Null(await WhyAsync("Regions"));
+        Assert.Equal(["Orders", "Areas", "Spare parts"], (await app.Connections.ProfileAsync())!.Entities.Where(e => e.Use).Select(e => e.Name));
+
+        app.Signed = new(1, "admin", UserRole.Editor);
+        await Assert.ThrowsAnyAsync<Exception>(() => app.Connections.AddTopicAsync("Staff", "Staff", default));
     }
 
     [SqlServerFact]

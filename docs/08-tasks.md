@@ -42,6 +42,14 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 30 | [Assign, snooze and mark as handled](#30-assign-snooze-and-mark-as-handled) | Idea | | Needs you |
 | 31 | [Niche, name and templates](#31-niche-name-and-templates) | Idea | | Needs you |
 | 32 | [Decide on MySQL and MariaDB for the first release](#32-decide-on-mysql-and-mariadb-for-the-first-release) | Scope | | Needs you |
+| | **P1: large databases** | | | |
+| 33 | [Ask only about doubtful links](#33-ask-only-about-doubtful-links) | UX | High | Done |
+| 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | Done |
+| 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | Done |
+| 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | Done |
+| 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | Done |
+| 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | Done |
+| 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | Done |
 
 ## P0: before any pilot
 
@@ -415,3 +423,127 @@ which popular systems get ready-made cards. Consider selling through IT consulta
 ### 32. Decide on MySQL and MariaDB for the first release
 
 Their guard uses the least proven parser. **Decide:** hold them back, mark them as a preview, or invest in more guard tests.
+
+## P1: large databases
+
+For a database with hundreds or thousands of tables. The owner should see a sentence about their system, about five topics, a
+few questions at most and three cards. In the order suggested: 33 and 34 remove the most clutter, 35 to 37 make sure that
+important tables are not missed.
+
+### 33. Ask only about doubtful links
+
+**Problem.** The Links step lists every link between chosen tables, one by one. The Tables and links page lists every link in
+the database, which can be thousands.
+
+**Where.** `LinksEditor.razor`, `Suggest.razor`, `Analyse.razor`, `SchemaAnalyser.cs`.
+
+**Done when**
+- Links the database declares, and strong guesses, are used without asking.
+- A guessed link is asked about only when a suggested card depends on it, in words an owner understands.
+- The full list is still there for an administrator, by table and with a search box, a page at a time.
+- A refused link stays refused.
+
+**Decide while building:** what counts as a strong guess. Today a guess is kept from a 95% match.
+
+**Result (28 December 2026).** A guess is strong when the whole column name matches the table, the name is not a word many tables share (status, type,
+category and so on), at least 99% of the values match, and at least 10 different values were checked. On the sample shop, with its declared links hidden, all
+six strong guesses were right; one right link was left as doubtful and one, whose names differ, was not found. The setup has three steps instead of four. A card
+that relies on a strong guess says so under "What was assumed". A database studied before this version asks about all its guesses until it is studied again.
+Refusing a link does not change cards that already use it.
+
+### 34. Show topics, not tables
+
+**Problem.** The "What you track" step shows up to 20 topics, all ticked, each with its table names.
+
+**Where.** `Suggest.razor`, `BusinessProfile.cs`, `Prompts.cs`.
+
+**Done when**
+- About five topics are shown and ticked, the most important first. The rest are under "Show more", not ticked.
+- Table names are only under "Details".
+- A topic can still be added by hand.
+
+**Result (28 December 2026).** Five topics are shown and ticked, in the order of importance the AI gives; the order itself was not tried with a real AI service.
+Cards, also described ones, can only be about ticked topics and what they point to, and the page says so. A database set up before this version keeps
+all its ticks until "Read the database again" is pressed in step 1.
+
+### 35. Rank tables by real use
+
+**Problem.** The newest date in a table is read only after the tables are chosen, so one that has not been used for years can take
+a place. Names count only in English.
+
+**Where.** `TableRanker.cs`, `SchemaAnalyser.cs`, `Structure.cs`.
+
+**Done when**
+- Recent use counts in the score, on each kind of database, within the limits in [06](06-security.md#load-on-the-live-database).
+- Tables at the centre score higher: a header with its lines, and what many others point to.
+- An old table with a good name ranks below a used one with an unclear name.
+- When use cannot be told, the table is not dropped for it.
+
+**Result (28 December 2026).** The newest date in the last 20 rows of each table decides, read through a numeric key, so no extra rights are needed. It is compared with the newest
+dates in the same database. On SQL Server, a test database of 1,000 tables was studied in 2.5 seconds in all, and all 20 used tables with unclear names were
+chosen, above 100 old ones with good names. A table without a numeric key or a date counts as unknown. Business names also count in German, French, Spanish and
+Italian. The check on PostgreSQL, MySQL and MariaDB runs on GitHub and has not run yet.
+
+### 36. Let the AI see every table name
+
+**Problem.** Only the 200 tables with the best score are sent, so an important one with an unclear name, such as `VBAK`, may never be seen.
+
+**Where.** `CardSuggester.cs` (`SelectionCandidates`, `SelectionRequest`, `UnderstandRequest`), `ReviewService.cs`, `Prompts.cs`.
+
+**Done when**
+- In a large database the AI first gets the names of all tables that were not left out, without columns, and picks the
+  promising ones. Then it gets the columns of those.
+- A small database still takes one request.
+- Both requests can be read before they are sent, and count towards the monthly limit.
+- The extra cost is measured with 1,000 tables and written here.
+
+**Result (28 December 2026).** With more than 200 tables the names of all go first, 5,000 at most. The second request describes 200 tables: the 60 with the best score, up to 140
+the AI picked, and then the next best. Before anything is sent the page shows the names, and every table the second request could hold, since the choice is not known
+yet. **Extra cost with 1,000 tables:** one request of 24,000 to 36,000 characters, estimated at 5 to 7 cents with Opus 5.6, half of that with Sonnet 5.6 and under
+one cent with Haiku 5.5. This is worked out from the length and the list prices; no real AI service was asked.
+
+### 37. Limit the tables of each topic
+
+**Problem.** The tables of the ticked topics, and those they point to up to three steps away, are all studied. The limit of 60 does
+not hold there.
+
+**Where.** `Suggest.razor` (`StudyEntitiesAsync`), `SchemaAnalyser.cs`.
+
+**Done when**
+- There is a limit for each topic and for all together. Main tables come first, then linked ones by how near they are.
+- A table that somebody added by hand is always kept.
+- 1,000 tables are studied within the five-minute limit.
+
+**Result (28 December 2026).** At most 15 tables for each topic and 60 together: first those of every topic in turn, then the ones they point to by how near they are. A topic or table
+added by hand is always kept, and "Study again" keeps the topics. On SQL Server on the same computer, databases of 1,000 tables were studied in 0.4 to 2.5
+seconds; over a slow network this takes longer, but each part has its own limit.
+
+### 38. Choose cards for value and variety
+
+**Problem.** Up to 12 cards are kept in the order the AI gave them. The AI is asked for variety, but nothing checks it.
+
+**Where.** `CardSuggester.cs`, `ReviewService.cs` (`Confident`), `Confirm.razor`.
+
+**Done when**
+- Code orders the cards: money at risk, then late work, then the rest, and recent activity before old.
+- At most two cards from one topic are in the first set.
+- Three are shown first. More are offered by topic.
+
+**Result (28 December 2026).** Overdue money comes first, then overdue work, then the rest in the order of the AI; a card about a table not used for a year comes last, whatever its kind.
+The first set has up to three cards that need no answers, two at most from one topic, so it can be smaller. It is now also shown after the step-by-step setup.
+The other cards are offered by topic, or all together.
+
+### 39. Say what was left out
+
+**Problem.** The owner is not told that some tables were never looked at.
+
+**Where.** `Suggest.razor`, `Confirm.razor`, `Analyse.razor`.
+
+**Done when**
+- One line says how much was used, such as "Used 34 of 1,000 tables. Something missing?".
+- It opens a search over all tables, and a chosen one becomes a topic.
+- The reason a table was left out is shown there.
+
+**Result (28 December 2026).** The line is under the waiting cards, and in steps 2 and 3 of the setup. It opens a search over all tables with the reason for each one that is not used.
+An administrator can choose a table and name it; it becomes a topic, or ticks the topic that was already there, and is studied with what it points to. Tables and
+links shows the same reasons. Editors see the reasons but cannot add.

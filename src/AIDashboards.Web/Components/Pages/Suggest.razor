@@ -105,16 +105,23 @@ else
             }
             @if (_understand is not null && _screen is not null)
             {
+                @if (_understand.Names is { } names)
+                {
+                    <details>
+                        <summary>See what is sent first: the names of your tables</summary>
+                        <SentData Message="@names.User" />
+                    </details>
+                }
                 <details>
-                    <summary>See what is sent first, to identify your system</summary>
-                    <SentData Message="@_understand.User" />
+                    <summary>@(_understand.Names is null ? "See what is sent first, to identify your system" : ColumnsLabel)</summary>
+                    <SentData Message="@_understand.Columns.User" />
                 </details>
                 <details>
                     <summary>See what is sent next, to propose cards (only for the tables it finds useful)</summary>
                     <SentData Message="@_screen.Cards.User" />
                 </details>
             }
-            <p class="muted">Four AI requests, sometimes a few more to correct a card. No rows are sent.</p>
+            <p class="muted">@(_understand?.Names is null ? "Four" : "Five") AI requests, sometimes a few more to correct a card. No rows are sent.</p>
             <div class="actions">
                 @if (_screen is { Names.Count: > 0 })
                 {
@@ -138,9 +145,20 @@ else
                 <p>The AI reads the table and column names and says what it thinks. No rows are sent.</p>
                 @if (_understand is not null)
                 {
+                    @if (_understand.Names is { } names)
+                    {
+                        <p>
+                            This database has many tables, so it takes two AI requests: first the names of all tables, then the
+                            columns of the ones the AI picks.
+                        </p>
+                        <details>
+                            <summary>See the table names that are sent first</summary>
+                            <SentData Message="@names.User" />
+                        </details>
+                    }
                     <details>
-                        <summary>See the table and column names that are sent</summary>
-                        <SentData Message="@_understand.User" />
+                        <summary>@(_understand.Names is null ? "See the table and column names that are sent" : ColumnsLabel)</summary>
+                        <SentData Message="@_understand.Columns.User" />
                     </details>
                 }
                 <div class="actions">
@@ -180,45 +198,36 @@ else
     }
     else if (_step == 2)
     {
-        <section class="panel">
+        <section class="panel narrow">
             <h2>What your business keeps track of</h2>
-            <p>Untick what you do not want cards about. Add anything that is missing. Tables these point to are included too.</p>
-            <table class="grid">
-                <thead><tr><th>Use</th><th>Name</th><th>What it is</th><th>Held in</th></tr></thead>
-                <tbody>
-                    @foreach (var entity in _profile!.Entities)
+            <p>Cards are made only about what is ticked here, and what it points to. These look the most important.</p>
+            @foreach (var topic in _topics)
+            {
+                @Topic(topic)
+            }
+            @if (_moreTopics.Count > 0)
+            {
+                <details class="more">
+                    <summary>Show @_moreTopics.Count more</summary>
+                    @foreach (var topic in _moreTopics)
                     {
-                        <tr>
-                            <td><input type="checkbox" @bind="entity.Use" aria-label="@($"Use {entity.Name}")" /></td>
-                            <td>@entity.Name</td>
-                            <td>@entity.Description</td>
-                            <td>@string.Join(", ", entity.Tables)</td>
-                        </tr>
+                        @Topic(topic)
                     }
-                </tbody>
-            </table>
-            <h3>Add one</h3>
-            <div class="fields">
-                <MudTextField @bind-Value="_newName" Label="What you call it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" />
-                <MudAutocomplete T="string" @bind-Value="_newTable" SearchFunc="SearchTables" Label="The table that holds it"
-                                 Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
-            </div>
-            <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddEntity"
-                       Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
+                </details>
+            }
+            <TablesUsed Saves="false" Added="AddTopic" />
+            <details class="more">
+                <summary>Details (tables)</summary>
+                <ul>
+                    @foreach (var topic in _topics.Concat(_moreTopics))
+                    {
+                        <li><strong>@topic.Name:</strong> @string.Join(", ", topic.Tables)</li>
+                    }
+                </ul>
+            </details>
             <div class="actions">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmEntitiesAsync"
-                           Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm and check the links</MudButton>
-            </div>
-        </section>
-    }
-    else if (_step == 3)
-    {
-        <section class="panel">
-            <h2>How they connect</h2>
-            <p>Cards are built on these links. Untick anything that looks wrong.</p>
-            <LinksEditor @ref="_links" ChosenOnly="true" />
-            <div class="actions">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">Confirm links</MudButton>
+                           Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm</MudButton>
             </div>
         </section>
     }
@@ -251,6 +260,11 @@ else
                     </ul>
                 </div>
             }
+            @if (_admin)
+            {
+                <TablesUsed Added="TopicSavedAsync" />
+            }
+            <p class="muted">The app connects your tables by itself, and asks you about a connection only when it is not sure and a card needs it.</p>
             <p class="muted">Two AI analysts propose cards and a reviewer checks them: three AI requests. No rows are sent.</p>
             <div class="actions">
                 @{
@@ -274,16 +288,22 @@ else
 }
 
 @code {
-    private static readonly string[] Names = ["Your system", "What you track", "Links", "What to show"];
+    private static readonly string[] Names = ["Your system", "What you track", "What to show"];
+
+    private static readonly string ColumnsLabel =
+        $"See what can be sent next: the columns of at most {CardSuggester.SelectionCandidates} of these tables";
+
+    /// <summary>3 to come straight to what to show, when the setup was done before.</summary>
+    [SupplyParameterFromQuery] public int? Step { get; set; }
 
     private BusinessProfile? _profile;
-    private AiRequest? _understand;
+    private UnderstandScreen? _understand;
     private SuggestScreen? _screen;
-    private DatabaseStructure? _structure;
     private List<BusinessGoal> _goals = [];
-    private LinksEditor? _links;
+    // Decided when the step opens, so that a topic does not move when it is ticked.
+    private List<BusinessEntity> _topics = [], _moreTopics = [];
     private (string Text, string? Link, string? Action)? _problem;
-    private string? _error, _working, _note, _newName, _newTable;
+    private string? _error, _working, _note;
     private CancellationTokenSource? _running;
     private bool _admin, _ready;
     /// <summary>The first time: cards first, questions about the business later.</summary>
@@ -323,7 +343,7 @@ else
             // A system identified before there were checklists gets them from its kind.
             if (_profile is { Areas.Count: 0 }) _profile.Areas = Catalogue.Guess(_profile.SystemType);
             // Editors use what the administrator set up and choose only what to see.
-            if (!_admin) await GoAsync(4);
+            if (!_admin || (Step == 3 && _profile is not null)) await GoAsync(3);
             else if (_profile is null)
             {
                 _understand = await Reviews.PrepareUnderstandAsync();
@@ -346,8 +366,8 @@ else
         _error = null;
         try
         {
-            if (step == 2) _structure = await Connections.StructureAsync();
-            if (step == 4)
+            if (step == 2) (_topics, _moreTopics) = _profile!.Topics();
+            if (step == 3)
             {
                 LoadGoals();
                 _note = _profile?.Note;
@@ -380,7 +400,6 @@ else
         }
         _working = "Studying the tables it chose and finding how they connect. Nothing is sent.";
         StateHasChanged();
-        _structure ??= await Connections.StructureAsync();
         await StudyEntitiesAsync(cancel);
         LoadGoals();
         _working = "Building your cards. This can take a few minutes.";
@@ -400,50 +419,45 @@ else
         if (on) _profile.Areas.Add(area);
     }
 
-    private Task<IEnumerable<string>> SearchTables(string? text, CancellationToken cancel) =>
-        Task.FromResult(_structure!.Tables.Select(t => t.Name)
-            .Where(x => string.IsNullOrWhiteSpace(text) || x.Contains(text, StringComparison.OrdinalIgnoreCase)));
+    private RenderFragment<BusinessEntity> Topic => topic =>
+        @<label class="goal">
+            <input type="checkbox" @bind="topic.Use" />
+            <span><strong>@topic.Name</strong><br /><span class="muted">@topic.Description</span></span>
+        </label>;
 
-    private void AddEntity()
+    private void AddTopic((string Name, string Table) added)
     {
-        _profile!.Entities.Add(new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]));
-        (_newName, _newTable) = (null, null);
+        _profile!.Add(added.Name, added.Table);
+        (_topics, _moreTopics) = _profile.Topics();
     }
 
-    // The chosen things decide which tables are studied, and so which links are offered.
+    // The profile was saved and the tables studied, so what would be sent has changed.
+    private async Task TopicSavedAsync()
+    {
+        var goals = _goals;
+        _profile = await Connections.ProfileAsync();
+        _screen = await Reviews.PrepareAsync(offerValues: true);
+        _goals = goals;
+    }
+
+    // The chosen things decide which tables are studied, and so which links are found.
     private Task ConfirmEntitiesAsync() => RunAsync("Studying those tables and finding how they connect. Nothing is sent.", async cancel =>
     {
         await StudyEntitiesAsync(cancel);
-        _step = 3;
+        await GoAsync(3);
     });
 
     private async Task StudyEntitiesAsync(CancellationToken cancel)
     {
         await Connections.SaveProfileAsync(_profile!);
-        var wanted = _profile!.Entities.Where(e => e.Use).SelectMany(e => e.Tables).ToHashSet();
-        // Tables they point to, such as the products on an order and then their categories, are needed to
-        // name and total them. A card can follow links this far.
-        if (await Connections.LatestAnalysisAsync() is { } analysis)
-        {
-            var links = await Connections.LinksAsync(analysis.Result.Links);
-            for (var step = 0; step < CardValidator.MaximumSteps; step++)
-                wanted.UnionWith(links.Where(l => wanted.Contains(l.FromTable)).Select(l => l.ToTable).ToList());
-        }
-        var others = _structure!.Tables.Select(t => t.Name).Where(n => !wanted.Contains(n)).ToHashSet();
-        await Connections.AnalyseAsync(new TableChoices(wanted, others), new Progress<AnalysisProgress>(), cancel);
-    }
-
-    private async Task ConfirmLinksAsync()
-    {
-        await _links!.ConfirmAsync();
-        await GoAsync(4);
+        await Connections.StudyTopicsAsync(cancel);
     }
 
     private Task BuildAsync(bool shareNames) => RunAsync("Building your cards. This can take a few minutes.",
         async cancel =>
         {
             await BuildCardsAsync(shareNames, cancel);
-            Navigation.NavigateTo("/confirm");
+            Navigation.NavigateTo("/confirm?first=true");
         });
 
     private async Task BuildCardsAsync(bool shareNames, CancellationToken cancel)

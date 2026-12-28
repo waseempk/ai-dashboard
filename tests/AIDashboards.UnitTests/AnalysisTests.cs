@@ -44,6 +44,41 @@ public sealed class TableRankerTests
 
     [Fact]
     public void Leaves_out_empty_tables() => Assert.Equal("Empty", TableRanker.WhyLeftOut(Make.Table("Invoices", 0)));
+
+    [Fact]
+    public void A_used_table_with_an_unclear_name_ranks_above_an_old_one_with_a_good_name()
+    {
+        ColumnDetail[] columns = [Make.Id(), Make.Day("d"), Make.Int("n")];
+        var used = TableRanker.Score(Make.Table("VBAK", 100, columns), 0, 0, TableUse.Recent);
+        var old = TableRanker.Score(Make.Table("Invoices", 100, columns), 1, 1, TableUse.Old);
+        var unknown = TableRanker.Score(Make.Table("Invoices", 100, columns), 1, 1);
+        Assert.True(used > old, $"{used} {old}");
+        Assert.True(unknown > old);
+        Assert.Equal(unknown, TableRanker.Score(Make.Table("tblRechnungen", 100, columns), 1, 1));
+    }
+
+    [Fact]
+    public void A_header_and_what_many_point_to_rank_higher() =>
+        Assert.True(TableRanker.Score(Make.Table("a"), 1, 1) > TableRanker.Score(Make.Table("a"), 0, 2) &&
+                    TableRanker.Score(Make.Table("a"), 4, 0) > TableRanker.Score(Make.Table("a"), 1, 0));
+
+    [Fact]
+    public void Use_is_compared_within_the_database_and_customers_of_new_orders_are_in_use()
+    {
+        // A copy from 2019, with one table that something still writes to.
+        var newest = new Dictionary<string, DateOnly>
+        {
+            ["Heartbeat"] = new(2026, 12, 1), ["Orders"] = new(2019, 5, 1), ["Payments"] = new(2019, 4, 20), ["Returns"] = new(2018, 9, 1),
+            ["Customers"] = new(2012, 1, 1), ["OldOrders"] = new(2011, 1, 1), ["Products"] = new(2010, 1, 1),
+        };
+        var use = TableRanker.Use(newest, new HashSet<(string, string)>
+        {
+            ("Orders", "Customers"), ("OldLines", "OldOrders"), ("Lines", "Products"), ("OldLines", "Products"),
+        });
+        Assert.Equal((TableUse.Recent, TableUse.Recent, TableUse.ThisYear), (use["Orders"], use["Payments"], use["Returns"]));
+        Assert.Equal((TableUse.Unknown, TableUse.Unknown, TableUse.Old), (use["Customers"], use["Products"], use["OldOrders"]));
+        Assert.Empty(TableRanker.Use(new Dictionary<string, DateOnly>(), new HashSet<(string, string)>()));
+    }
 }
 
 public sealed class LinkFinderTests
@@ -65,6 +100,26 @@ public sealed class LinkFinderTests
         Assert.Equal(["Lines.InvoiceRef>Headers.InvoiceRef"],
             Find(Make.Table("Lines", 10, Make.Id(), Make.Int("InvoiceRef")), Make.Table("Headers", 10, Make.Id("InvoiceRef"))));
 
+    [Theory]
+    [InlineData("CustomerId", "Customers", true)]
+    [InlineData("OrderStatusId", "OrderStatus", true)]
+    [InlineData("OrderStatusId", "OrderStatuses", true)]
+    [InlineData("cust_id", "Customers", false)]
+    [InlineData("StatusId", "Status", false)]
+    [InlineData("category_id", "Categories", false)]
+    public void Only_a_full_and_particular_name_is_clear(string column, string table, bool clear)
+    {
+        var tables = new[] { Make.Table("Sales", 10, Make.Id("SaleNo"), Make.Int(column)), Make.Table(table) };
+        Assert.Equal(clear, Assert.Single(LinkFinder.Candidates(tables, tables, [])).Clear);
+    }
+
+    [Fact]
+    public void A_shared_word_as_the_key_itself_is_not_clear()
+    {
+        var tables = new[] { Make.Table("Lines", 10, Make.Id(), Make.Int("StatusId")), Make.Table("Stages", 10, Make.Id("StatusId")) };
+        Assert.False(Assert.Single(LinkFinder.Candidates(tables, tables, [])).Clear);
+    }
+
     [Fact]
     public void Does_not_guess_between_two_tables() => Assert.Empty(Find(
         Make.Table("Sales", 10, Make.Id(), Make.Int("cust_id")), Make.Table("Customers"), Make.Table("CustomerGroups")));
@@ -72,6 +127,84 @@ public sealed class LinkFinderTests
     [Fact]
     public void Does_not_link_text_to_a_number_key() => Assert.Empty(Find(
         Make.Table("Sales", 10, Make.Id(), Make.Text("CustomerId")), Make.Table("Customers")));
+}
+
+public sealed class TopicTableTests
+{
+    private static readonly IReadOnlySet<string> None = new HashSet<string>();
+
+    private static List<string> Named(string name, int count) => Enumerable.Range(1, count).Select(i => $"{name}{i}").ToList();
+
+    [Fact]
+    public void Main_tables_come_first_and_then_the_nearest()
+    {
+        (string, string)[] links = [("Orders", "Customers"), ("Orders", "Dead"), ("Lines", "Products"), ("Products", "Groups"),
+            ("Groups", "Owners"), ("Owners", "Far")];
+        HashSet<string> usable = ["Orders", "Customers", "Lines", "Products", "Groups", "Owners", "Far"];
+        HashSet<string> Choose(int maximum) => TopicTables.Choose([["Orders", "Lines"], ["Stock"]], None, links, usable, _ => 0, 3, maximum);
+
+        Assert.Equal(["Lines", "Orders", "Stock"], Choose(3).Order());
+        Assert.Equal(["Customers", "Lines", "Orders", "Products", "Stock"], Choose(5).Order());
+        // Three links away and no further, and not to a table that was left out.
+        Assert.Equal(["Customers", "Groups", "Lines", "Orders", "Owners", "Products", "Stock"], Choose(60).Order());
+    }
+
+    [Fact]
+    public void Each_topic_has_a_limit_and_so_have_all_together()
+    {
+        var links = Named("Linked", 40).Select(t => ("Big1", t)).ToList();
+        var usable = Named("Linked", 40).ToHashSet();
+        Assert.Equal(TopicTables.MaximumPerTopic, TopicTables.Choose([Named("Big", 40)], None, [], usable, _ => 0, 3).Count);
+
+        // The best linked ones fill what is left of the topic.
+        var chosen = TopicTables.Choose([["Big1"]], None, links, usable, t => t == "Linked40" ? 1 : 0, 3);
+        Assert.Equal(TopicTables.MaximumPerTopic, chosen.Count);
+        Assert.Contains("Linked40", chosen);
+
+        // Ten large topics share the places, and what was added by hand is kept even beyond them.
+        var topics = Enumerable.Range(1, 10).Select(i => (IReadOnlyList<string>)Named($"T{i}_", 40)).ToList();
+        var shared = TopicTables.Choose(topics, new HashSet<string> { "Mine" }, [], usable, _ => 0, 3);
+        Assert.Equal(TableRanker.MaximumChosen, shared.Count);
+        Assert.Contains("Mine", shared);
+        Assert.All(Enumerable.Range(1, 10), i => Assert.InRange(shared.Count(t => t.StartsWith($"T{i}_")), 5, 6));
+        Assert.Equal(70, TopicTables.Choose(topics, Named("Mine", 70).ToHashSet(), [], usable, _ => 0, 3).Count);
+    }
+}
+
+public sealed class StrongLinkTests
+{
+    [SqlServerFact]
+    public async Task Only_a_guess_that_can_hardly_be_wrong_is_used_without_asking()
+    {
+        using var db = new SqlServerDatabase(withSample: false);
+        db.Sql("""
+            CREATE TABLE Customers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Suppliers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Warehouses (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Drivers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            -- The status of orders. Invoices have another one, whose numbers also exist here.
+            CREATE TABLE Status (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Invoices (Id int IDENTITY PRIMARY KEY, CustomerId int, StatusId int, WarehouseId int, SupplierId int, DriverId int, InvoiceDate date);
+            WITH n AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects) SELECT i INTO #n FROM n;
+            INSERT INTO Customers SELECT CONCAT('c', i) FROM #n WHERE i <= 50;
+            INSERT INTO Suppliers SELECT CONCAT('s', i) FROM #n WHERE i <= 50;
+            INSERT INTO Drivers SELECT CONCAT('d', i) FROM #n WHERE i <= 50;
+            INSERT INTO Warehouses SELECT CONCAT('w', i) FROM #n WHERE i <= 3;
+            INSERT INTO Status SELECT CONCAT('x', i) FROM #n WHERE i <= 5;
+            -- 3% of the suppliers, and 10% of the drivers, are not there.
+            INSERT INTO Invoices SELECT i % 50 + 1, i % 5 + 1, i % 3 + 1, IIF(i <= 6, 900, i % 50 + 1), IIF(i <= 20, 900, i % 50 + 1), '2026-06-01' FROM #n;
+            """);
+
+        var links = (await new SchemaAnalyser(new SqlServerProvider(db.Settings())).RunAsync()).Links.ToDictionary(l => l.FromColumn);
+
+        Assert.Equal(["CustomerId", "StatusId", "SupplierId", "WarehouseId"], links.Keys.Order());
+        Assert.Equal(["CustomerId"], links.Values.Where(l => l.Strong).Select(l => l.FromColumn));
+        Assert.Equal((100, 97), (links["StatusId"].MatchPercent, links["SupplierId"].MatchPercent));
+        // It is still known after it is saved, and one saved before there were strong ones is asked about.
+        var saved = JsonSerializer.Serialize(links["CustomerId"]);
+        Assert.False(JsonSerializer.Deserialize<Link>(saved)!.Doubtful);
+        Assert.True(JsonSerializer.Deserialize<Link>("""{"FromTable":"a","FromColumn":"b","ToTable":"c","ToColumn":"d","Inferred":true,"MatchPercent":100}""")!.Doubtful);
+    }
 }
 
 public sealed class AnalyserLimitTests
@@ -136,6 +269,15 @@ public sealed class LargeDatabaseTests(ITestOutputHelper output)
         INSERT INTO ErrorLog (At) SELECT SYSDATETIME() FROM #n;
         """;
 
+    /// <summary>The filler tables were last used in 2020.</summary>
+    internal static void AssertUsedAboveOld(AnalysisResult result)
+    {
+        var old = result.Tables.Where(t => t.Name.StartsWith("tbl_", StringComparison.Ordinal)).ToList();
+        Assert.All(old, t => Assert.Equal(new DateOnly(2020, 1, 3), t.Newest));
+        Assert.All(new[] { "Customers", "Products", "Invoices", "Payments", "Orders", "OrderLines", "Shipments" },
+            n => Assert.True(result.Tables.Single(t => t.Name == n).Score > old.Max(t => t.Score), n));
+    }
+
     [SqlServerFact]
     public async Task A_500_table_database_is_studied_within_the_limits()
     {
@@ -190,6 +332,9 @@ public sealed class LargeDatabaseTests(ITestOutputHelper output)
                     "Orders.cust_id>Customers?", "Payments.InvoiceId>Invoices",
                 }.Order(),
                 links);
+            AssertUsedAboveOld(result);
+            // Only the short name leaves a doubt.
+            Assert.Equal(["cust_id"], result.Links.Where(l => l.Doubtful).Select(l => l.FromColumn));
 
             // The saved result must hold no values from the data.
             var saved = JsonSerializer.Serialize(result);

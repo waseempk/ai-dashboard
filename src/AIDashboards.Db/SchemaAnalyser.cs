@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AIDashboards.Core;
 
@@ -15,6 +16,8 @@ public sealed record AnalysedTable
     public bool Chosen { get; set; }
     /// <summary>True or false when the user decided; null when the app did.</summary>
     public bool? ChosenByUser { get; set; }
+    /// <summary>Chosen for the things the business keeps track of, and not by hand.</summary>
+    public bool ForTopic { get; init; }
     public string? LeftOut { get; init; }
     /// <summary>From recent rows only, so it is a guide and not a fact about the whole table.</summary>
     public DateOnly? Oldest { get; set; }
@@ -24,7 +27,15 @@ public sealed record AnalysedTable
     public string? Problem { get; set; }
 }
 
-public sealed record Link(string FromTable, string FromColumn, string ToTable, string ToColumn, bool Inferred, int? MatchPercent = null);
+public sealed record Link(string FromTable, string FromColumn, string ToTable, string ToColumn, bool Inferred, int? MatchPercent = null)
+{
+    /// <summary>Worked out by the app, and sure enough to use without asking.</summary>
+    public bool Strong { get; init; }
+
+    /// <summary>A guess that somebody has to confirm before a card may rely on it.</summary>
+    [JsonIgnore]
+    public bool Doubtful => Inferred && !Strong;
+}
 
 /// <summary>Names, counts and dates. No rows and no values.</summary>
 public sealed record AnalysisResult
@@ -34,11 +45,24 @@ public sealed record AnalysisResult
     public string Fingerprint { get; init; } = "";
     /// <summary>Set when the time limit stopped the work early.</summary>
     public bool Partial { get; set; }
+
+    /// <summary>
+    /// Before there were limits the setup marked every table as decided by somebody. In such a result that says
+    /// nothing about what was chosen by hand.
+    /// </summary>
+    [JsonIgnore]
+    public bool MarkedBySetup => Tables.Count > 0 && Tables.All(t => t.ChosenByUser is not null) && !Tables.Any(t => t.ForTopic);
 }
 
 public sealed record TableChoices(IReadOnlySet<string> Added, IReadOnlySet<string> Removed)
 {
     public static readonly TableChoices None = new(new HashSet<string>(), new HashSet<string>());
+
+    /// <summary>The tables of each topic, most important first. Without topics the app chooses by score.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> Topics { get; init; } = [];
+
+    /// <summary>Links that somebody added, from one table to another.</summary>
+    public IReadOnlyList<(string From, string To)> Links { get; init; } = [];
 }
 
 public enum AnalysisStep { ReadingTables, ChoosingTables, CheckingData, FindingLinks, Done }
@@ -48,8 +72,12 @@ public sealed record AnalysisProgress(AnalysisStep Step, int Done, int Total);
 public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
 {
     private const int LinkThresholdPercent = 95;
+    // A few small numbers exist in almost any table, so a match on them says little.
+    private const int StrongPercent = 99, StrongValues = 10;
     private const int MaximumCodes = 30;
     private const int MaximumFailuresInARow = 5;
+    private const int RowsForUse = 20, MaximumAskedForUse = 1000;
+    private static readonly TimeSpan RecentUseLimit = TimeSpan.FromMinutes(1), RecentUseTimeout = TimeSpan.FromSeconds(2);
 
     public TimeSpan TotalLimit { get; init; } = TimeSpan.FromMinutes(5);
     public TimeSpan QueryTimeout { get; init; } = TimeSpan.FromSeconds(10);
@@ -72,15 +100,28 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
         var leftOut = structure.Tables.ToDictionary(t => t.Name, TableRanker.WhyLeftOut);
         var candidates = structure.Tables.Where(t => leftOut[t.Name] is null).ToList();
         var guesses = LinkFinder.Candidates(candidates, candidates, structure.ForeignKeys).ToList();
-        var linkCounts = structure.ForeignKeys.Select(f => (f.FromTable, f.ToTable))
-            .Concat(guesses.Select(g => (FromTable: g.From.Name, ToTable: g.To.Name)))
-            .SelectMany(l => new[] { l.FromTable, l.ToTable })
-            .GroupBy(n => n).ToDictionary(g => g.Key, g => g.Count());
-        var scores = structure.Tables.ToDictionary(t => t.Name, t => TableRanker.Score(t, linkCounts.GetValueOrDefault(t.Name)));
+        // Two columns that point to the same table count once.
+        var links = structure.ForeignKeys.Select(f => (From: f.FromTable, To: f.ToTable))
+            .Concat(guesses.Select(g => (From: g.From.Name, To: g.To.Name))).Where(l => l.From != l.To).ToHashSet();
+        var pointedToBy = links.CountBy(l => l.To).ToDictionary();
+        var pointsTo = links.CountBy(l => l.From).ToDictionary();
+        int Score(TableDetail table, TableUse known) =>
+            TableRanker.Score(table, pointedToBy.GetValueOrDefault(table.Name), pointsTo.GetValueOrDefault(table.Name), known);
 
-        var chosen = candidates.OrderByDescending(t => scores[t.Name]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(TableRanker.MaximumChosen).Select(t => t.Name).ToHashSet();
-        chosen.UnionWith(choices.Added.Where(n => structure.Tables.Any(t => t.Name == n)));
+        var newest = await NewestAsync(candidates.OrderByDescending(t => Score(t, TableUse.Unknown)).ToList(), progress, limit.Token);
+        cancel.ThrowIfCancellationRequested();
+        var use = TableRanker.Use(newest, links);
+        var scores = structure.Tables.ToDictionary(t => t.Name, t => Score(t, use.GetValueOrDefault(t.Name)));
+
+        var names = structure.Tables.Select(t => t.Name).ToHashSet();
+        var added = choices.Added.Where(names.Contains).ToHashSet();
+        var chosen = choices.Topics.Count > 0
+            ? TopicTables.Choose(choices.Topics.Select(t => t.Where(n => names.Contains(n) && !choices.Removed.Contains(n)).ToList()).ToList(),
+                added, links.Concat(choices.Links), candidates.Select(t => t.Name).Where(n => !choices.Removed.Contains(n)).ToHashSet(),
+                n => scores[n], CardValidator.MaximumSteps)
+            : candidates.OrderByDescending(t => scores[t.Name]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(TableRanker.MaximumChosen).Select(t => t.Name).ToHashSet();
+        chosen.UnionWith(added);
         chosen.ExceptWith(choices.Removed);
 
         var result = new AnalysisResult
@@ -89,7 +130,9 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
             Tables = structure.Tables.Select(t => new AnalysedTable
             {
                 Name = t.Name, Rows = t.Rows, Columns = t.Columns.Count, Score = scores[t.Name],
-                Chosen = chosen.Contains(t.Name), LeftOut = leftOut[t.Name],
+                Chosen = chosen.Contains(t.Name),
+                ForTopic = choices.Topics.Count > 0 && chosen.Contains(t.Name) && !added.Contains(t.Name), LeftOut = leftOut[t.Name],
+                Newest = newest.TryGetValue(t.Name, out var date) ? date : null,
                 ChosenByUser = choices.Added.Contains(t.Name) ? true : choices.Removed.Contains(t.Name) ? false : null,
             }).ToList(),
         };
@@ -109,6 +152,46 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
 
         progress?.Report(new(AnalysisStep.Done, 1, 1));
         return result;
+    }
+
+    /// <summary>
+    /// The newest date in the last few rows of each table, read through its key. A table without a key that counts
+    /// upwards is not asked: its last rows cannot be found cheaply, so its use stays unknown.
+    /// </summary>
+    private async Task<Dictionary<string, DateOnly>> NewestAsync(IReadOnlyList<TableDetail> tables, IProgress<AnalysisProgress>? progress,
+        CancellationToken cancel)
+    {
+        var compiler = new SampleCompiler(provider.Dialect);
+        var newest = new Dictionary<string, DateOnly>();
+        // A due date can be in the future and says nothing about use. The server can be a day ahead.
+        var last = DateOnly.FromDateTime(DateTime.Today).AddDays(1);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(RecentUseLimit);
+        var (done, failures) = (0, 0);
+        foreach (var table in tables.Where(t => t.Key?.Kind == ColumnKind.Number).Take(MaximumAskedForUse))
+        {
+            progress?.Report(new(AnalysisStep.ChoosingTables, done++, tables.Count));
+            var dates = table.Columns.Where(c => c.Kind == ColumnKind.Date).Select(c => c.Name).ToList();
+            if (dates.Count == 0) continue;
+            try
+            {
+                var rows = (await provider.ExecuteAsync(
+                    QueryGuard.Check(compiler.Rows(table, dates, RowsForUse), provider.Dialect), RecentUseTimeout, limit.Token)).Rows;
+                failures = 0;
+                var seen = rows.SelectMany(r => r).Select(Date).OfType<DateOnly>().Where(d => d <= last).ToList();
+                if (seen.Count > 0) newest[table.Name] = seen.Max();
+            }
+            catch (Exception) when (limit.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception)
+            {
+                // Not knowing is not a reason to stop.
+                if (++failures >= MaximumFailuresInARow) break;
+            }
+        }
+        return newest;
     }
 
     /// <summary>One small query per chosen table gives its date range and its code columns.</summary>
@@ -176,7 +259,10 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
                 if (total == 0) continue;
                 var percent = (int)(Convert.ToInt64(row[1], CultureInfo.InvariantCulture) * 100 / total);
                 if (percent >= LinkThresholdPercent)
-                    result.Links.Add(new Link(guess.From.Name, guess.Column, guess.To.Name, guess.Key, true, percent));
+                    result.Links.Add(new Link(guess.From.Name, guess.Column, guess.To.Name, guess.Key, true, percent)
+                    {
+                        Strong = guess.Clear && percent >= StrongPercent && Convert.ToInt64(row[2], CultureInfo.InvariantCulture) >= StrongValues,
+                    });
             }
             catch (Exception error) when (error is not OperationCanceledException && !cancel.IsCancellationRequested)
             {

@@ -35,7 +35,11 @@ public sealed record Question
     };
 }
 
-public sealed record MappedCard(CardDefinition Definition, List<Question> Questions, List<string> Errors);
+public sealed record MappedCard(CardDefinition Definition, List<Question> Questions, List<string> Errors)
+{
+    /// <summary>What the app itself took for granted, to be shown with the card.</summary>
+    public List<string> Assumptions { get; init; } = [];
+}
 
 /// <summary>Turns the AI's ids into real names. Anything it cannot account for is an error.</summary>
 public static class CardMapper
@@ -90,18 +94,24 @@ public static class CardMapper
         }
         if (questions.Select(q => q.Id).Distinct().Count() != questions.Count) errors.Add("Question ids repeat.");
 
+        var assumptions = new List<string>();
         void CheckLink(TableDetail from, ColumnDetail fromColumn, TableDetail to, ColumnDetail toColumn)
         {
             var link = links.FirstOrDefault(l => l.FromTable == from.Name && l.FromColumn == fromColumn.Name &&
                                                  l.ToTable == to.Name && l.ToColumn == toColumn.Name);
             if (link is null) errors.Add($"'{from.Name}.{fromColumn.Name}' is not linked to '{to.Name}.{toColumn.Name}'.");
-            else if (link.Inferred && !questions.Any(x => x.Kind == "link" && x.Table == from.Name && x.Column == fromColumn.Name))
+            else if (link.Inferred && link.Strong)
+            {
+                var words = RuleText.Words(from.Name);
+                assumptions.Add($"{char.ToUpperInvariant(words[0])}{words[1..]} are matched to {RuleText.Words(to.Name)} by \"{fromColumn.Name}\". The app worked this out from your data.");
+            }
+            else if (link.Doubtful && !questions.Any(x => x.Kind == "link" && x.Table == from.Name && x.Column == fromColumn.Name))
                 questions.Add(new Question
                 {
                     Id = $"link{questions.Count + 1}", Kind = "link", Table = from.Name, Column = fromColumn.Name,
                     ToTable = to.Name, ToColumn = toColumn.Name,
-                    Text = $"Does {from.Name}.{fromColumn.Name} point to a row in {to.Name}? " +
-                           $"The database does not say so, but {link.MatchPercent}% of recent values match.",
+                    Text = $"Does \"{fromColumn.Name}\" in {RuleText.Words(from.Name)} say which one of {RuleText.Words(to.Name)} it belongs to? " +
+                           $"The app is not sure. {link.MatchPercent}% of the recent values match.",
                 });
         }
 
@@ -246,7 +256,7 @@ public static class CardMapper
             Detail = d.Detail.Select(x => Field(x).Name).ToList(),
             Limit = d.Limit <= 0 || watch is not null ? null : d.Limit,
         };
-        return new MappedCard(definition, questions, errors);
+        return new MappedCard(definition, questions, errors) { Assumptions = assumptions };
     }
 
     private static string Short(string text, int length)
