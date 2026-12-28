@@ -113,7 +113,8 @@ else if (_ready)
             var (_, leftOut) = await Reviews.PendingAsync();
             _error = leftOut.LastOrDefault() is { } idea
                 ? $"This cannot be done yet. {idea.Reason} If two tables belong together and the app did not see it, " +
-                  "add the link under Settings, Tables and links, then try again."
+                  "add the link under Settings, Tables and links, then try again. If it is about something that is not ticked " +
+                  "under Let the AI suggest, What you track, an administrator can tick it there."
                 : "You already have that card.";
         }
         catch (Exception) when (running.IsCancellationRequested)

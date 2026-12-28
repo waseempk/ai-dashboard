@@ -158,6 +158,29 @@ public sealed class CardSuggesterTests
         Assert.StartsWith("<database_tables>", ai.Sent[0].User);
     }
 
+    [SqlServerFact]
+    public async Task Only_the_first_five_topics_are_ticked_and_a_ticked_one_is_never_hidden()
+    {
+        using var s = await Study.RunAsync();
+        var named = string.Join(",", Enumerable.Range(1, 8).Select(i => $$"""{"name":"Topic {{i}}","description":"","tables":["t1"]}"""));
+        // One that names no real table does not take a place.
+        var ai = new FakeAi($$"""{"systemType":"Shop","summary":"","entities":[{"name":"Ghosts","description":"","tables":["t99"]},{{named}}],"goals":[]}""");
+        var profile = await new CardSuggester(s.Provider, ai).UnderstandAsync(s.Structure, s.Analysis.Tables);
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5"], profile.Entities.Where(e => e.Use).Select(e => e.Name));
+        var (first, more) = profile.Topics();
+        Assert.Equal(5, first.Count);
+        Assert.Equal(["Topic 6", "Topic 7", "Topic 8"], more.Select(e => e.Name));
+
+        profile.Entities[0].Use = false;
+        profile.Entities[7].Use = true;
+        // As it is after it was saved and opened again.
+        profile = JsonSerializer.Deserialize<BusinessProfile>(JsonSerializer.Serialize(profile))!;
+        (first, more) = profile.Topics();
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5", "Topic 8"], first.Select(e => e.Name));
+        Assert.Equal(["Topic 6", "Topic 7"], more.Select(e => e.Name));
+    }
+
     /// <summary>Answers nobody until both analysts have asked, so it passes only if they ask at the same time.</summary>
     private sealed class TogetherAi(string reply) : IAiProvider
     {

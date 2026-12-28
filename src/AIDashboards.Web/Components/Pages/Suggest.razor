@@ -180,31 +180,42 @@ else
     }
     else if (_step == 2)
     {
-        <section class="panel">
+        <section class="panel narrow">
             <h2>What your business keeps track of</h2>
-            <p>Untick what you do not want cards about. Add anything that is missing. Tables these point to are included too.</p>
-            <table class="grid">
-                <thead><tr><th>Use</th><th>Name</th><th>What it is</th><th>Held in</th></tr></thead>
-                <tbody>
-                    @foreach (var entity in _profile!.Entities)
+            <p>Cards are made only about what is ticked here, and what it points to. These look the most important.</p>
+            @foreach (var topic in _topics)
+            {
+                @Topic(topic)
+            }
+            @if (_moreTopics.Count > 0)
+            {
+                <details class="more">
+                    <summary>Show @_moreTopics.Count more</summary>
+                    @foreach (var topic in _moreTopics)
                     {
-                        <tr>
-                            <td><input type="checkbox" @bind="entity.Use" aria-label="@($"Use {entity.Name}")" /></td>
-                            <td>@entity.Name</td>
-                            <td>@entity.Description</td>
-                            <td>@string.Join(", ", entity.Tables)</td>
-                        </tr>
+                        @Topic(topic)
                     }
-                </tbody>
-            </table>
-            <h3>Add one</h3>
-            <div class="fields">
-                <MudTextField @bind-Value="_newName" Label="What you call it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" />
-                <MudAutocomplete T="string" @bind-Value="_newTable" SearchFunc="SearchTables" Label="The table that holds it"
-                                 Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
-            </div>
-            <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddEntity"
-                       Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
+                </details>
+            }
+            <details class="more">
+                <summary>Add something that is missing</summary>
+                <div class="fields">
+                    <MudTextField @bind-Value="_newName" Label="What you call it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" />
+                    <MudAutocomplete T="string" @bind-Value="_newTable" SearchFunc="SearchTables" Label="The table that holds it"
+                                     Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
+                </div>
+                <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddEntity"
+                           Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
+            </details>
+            <details class="more">
+                <summary>Details (tables)</summary>
+                <ul>
+                    @foreach (var topic in _topics.Concat(_moreTopics))
+                    {
+                        <li><strong>@topic.Name:</strong> @string.Join(", ", topic.Tables)</li>
+                    }
+                </ul>
+            </details>
             <div class="actions">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmEntitiesAsync"
                            Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm</MudButton>
@@ -271,6 +282,8 @@ else
     private SuggestScreen? _screen;
     private DatabaseStructure? _structure;
     private List<BusinessGoal> _goals = [];
+    // Decided when the step opens, so that a topic does not move when it is ticked.
+    private List<BusinessEntity> _topics = [], _moreTopics = [];
     private (string Text, string? Link, string? Action)? _problem;
     private string? _error, _working, _note, _newName, _newTable;
     private CancellationTokenSource? _running;
@@ -335,7 +348,11 @@ else
         _error = null;
         try
         {
-            if (step == 2) _structure = await Connections.StructureAsync();
+            if (step == 2)
+            {
+                _structure = await Connections.StructureAsync();
+                (_topics, _moreTopics) = _profile!.Topics();
+            }
             if (step == 3)
             {
                 LoadGoals();
@@ -393,9 +410,17 @@ else
         Task.FromResult(_structure!.Tables.Select(t => t.Name)
             .Where(x => string.IsNullOrWhiteSpace(text) || x.Contains(text, StringComparison.OrdinalIgnoreCase)));
 
+    private RenderFragment<BusinessEntity> Topic => topic =>
+        @<label class="goal">
+            <input type="checkbox" @bind="topic.Use" />
+            <span><strong>@topic.Name</strong><br /><span class="muted">@topic.Description</span></span>
+        </label>;
+
     private void AddEntity()
     {
-        _profile!.Entities.Add(new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]));
+        var added = new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]);
+        _profile!.Entities.Add(added);
+        _topics.Add(added);
         (_newName, _newTable) = (null, null);
     }
 

@@ -16,12 +16,22 @@ public sealed record BusinessGoal(string Title, string Description)
 /// <summary>What the app understands about a business, as the owner has corrected it.</summary>
 public sealed record BusinessProfile
 {
+    /// <summary>How many topics are shown and ticked to start with.</summary>
+    public const int FirstTopics = 5;
+
     public string SystemType { get; set; } = "";
     public string Summary { get; set; } = "";
     /// <summary>The areas of the catalogue whose checklist applies.</summary>
     public List<string> Areas { get; set; } = [];
     public List<BusinessEntity> Entities { get; set; } = [];
     public List<BusinessGoal> Goals { get; set; } = [];
+    /// <summary>The topics to show at once, and those to keep under "Show more". A ticked one is never hidden.</summary>
+    public (List<BusinessEntity> First, List<BusinessEntity> More) Topics()
+    {
+        var shown = Entities.Select((e, i) => (Topic: e, First: i < FirstTopics || e.Use)).ToList();
+        return (shown.Where(x => x.First).Select(x => x.Topic).ToList(), shown.Where(x => !x.First).Select(x => x.Topic).ToList());
+    }
+
     /// <summary>Anything else the owner wants, in their words.</summary>
     public string Note { get; set; } = "";
 }

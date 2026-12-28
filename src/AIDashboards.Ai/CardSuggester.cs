@@ -124,7 +124,8 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         var entities = reply.Entities
             .Select(e => new BusinessEntity(Cut(e.Name, 60), Cut(e.Description, 200),
                 e.Tables.Where(ids.ContainsKey).Select(id => ids[id]).Distinct().ToList()))
-            .Where(e => e.Name.Length > 0 && e.Tables.Count > 0).Take(20).ToList();
+            .Where(e => e.Name.Length > 0 && e.Tables.Count > 0).Take(20)
+            .Select((e, i) => e with { Use = i < BusinessProfile.FirstTopics }).ToList();
         if (entities.Count == 0) throw new AiException("The AI did not recognise anything in the database.", retry: true);
         return new BusinessProfile
         {

@@ -44,7 +44,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 32 | [Decide on MySQL and MariaDB for the first release](#32-decide-on-mysql-and-mariadb-for-the-first-release) | Scope | | Needs you |
 | | **P1: large databases** | | | |
 | 33 | [Ask only about doubtful links](#33-ask-only-about-doubtful-links) | UX | High | Done |
-| 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | To do |
+| 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | Done |
 | 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | To do |
 | 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | To do |
 | 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | To do |
@@ -461,6 +461,10 @@ Refusing a link does not change cards that already use it.
 - About five topics are shown and ticked, the most important first. The rest are under "Show more", not ticked.
 - Table names are only under "Details".
 - A topic can still be added by hand.
+
+**Result (28 December 2026).** Five topics are shown and ticked, in the order of importance the AI gives; the order itself was not tried with a real AI service.
+Cards, also described ones, can only be about ticked topics and what they point to, and the page says so. A database set up before this version keeps
+all its ticks until "Read the database again" is pressed in step 1.
 
 ### 35. Rank tables by real use
 
