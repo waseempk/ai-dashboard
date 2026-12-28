@@ -31,7 +31,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | Done |
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
 | | **P2: improvements** | | | |
-| 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | To do |
+| 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | Done |
 | 24 | [Simpler menu](#24-simpler-menu) | UX | Low | To do |
 | 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | To do |
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
@@ -344,6 +344,9 @@ card reads whole months only, so it says nothing about the current one.
 ### 23. Compact dashboard controls
 
 **Done when** the first card is visible without scrolling on a 375 by 812 phone, and refresh, dates and kinds share one bar.
+
+**Result (28 December 2026).** Dates and kinds are two boxes in one bar with Refresh. Arrange and the timer are behind the three dots. On a 375 by 812
+phone the first card starts at 307 pixels, and all of it is on the first screen, also with a login warning above it.
 
 ### 24. Simpler menu
 

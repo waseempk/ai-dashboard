@@ -78,26 +78,53 @@ else
 
     <PageHead Title="@Headline(waiting.Count)">
         <Lead>@(_range is null ? $"As of today. Updated {Time(updated)}" : $"Showing {DatePeriods.Describe(_range)}")</Lead>
-        <Actions>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.DragIndicator" OnClick="ToggleArrange">
-                @(_arranging ? "Done arranging" : "Arrange")
-            </MudButton>
-            @if (_me is { IsAdmin: true })
-            {
-            <MudSelect T="int" Value="_minutes" ValueChanged="SetMinutesAsync" Label="Refresh" Variant="Variant.Outlined"
-                       Margin="Margin.Dense" Style="width:11rem">
-                <MudSelectItem T="int" Value="0">When I ask</MudSelectItem>
-                <MudSelectItem T="int" Value="15">Every 15 minutes</MudSelectItem>
-                <MudSelectItem T="int" Value="60">Every hour</MudSelectItem>
-                <MudSelectItem T="int" Value="1440">Once a day</MudSelectItem>
-            </MudSelect>
-            }
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="RefreshAsync" Disabled="_busy"
-                       StartIcon="@Icons.Material.Filled.Refresh">@(_busy ? "Refreshing…" : "Refresh now")</MudButton>
-        </Actions>
     </PageHead>
 
-    <DateFilter Period="@_period" From="_from" To="_to" Changed="SetDatesAsync" />
+    var kinds = waiting.GroupBy(c => c.Definition.Category).OrderBy(g => g.Key).ToList();
+    // A chosen kind that has emptied since is forgotten.
+    if (_kind is { } chosen && kinds.All(g => g.Key != chosen)) _kind = null;
+
+    @* One bar, so that on a phone the first card is on the first screen. *@
+    <div class="bar">
+        <DateFilter Compact="true" Period="@_period" From="_from" To="_to" Changed="SetDatesAsync" />
+        @if (kinds.Count > 1 && !_arranging)
+        {
+            <select aria-label="Kind of card" value="@(_kind?.ToString() ?? "")" @onchange="ChooseKind">
+                <option value="">Everything (@waiting.Count)</option>
+                @foreach (var kind in kinds)
+                {
+                    <option value="@kind.Key">@Display.Kind(kind.Key) (@kind.Count())</option>
+                }
+            </select>
+        }
+        <button type="button" class="bar-button main" @onclick="RefreshAsync" disabled="@_busy" aria-label="Refresh now" title="Refresh now">
+            <MudIcon Icon="@Icons.Material.Filled.Refresh" /><span class="bar-text">@(_busy ? "Refreshing…" : "Refresh now")</span>
+        </button>
+        @if (_arranging)
+        {
+            <button type="button" class="bar-button" @onclick="ToggleArrange">Done arranging</button>
+        }
+        else
+        {
+            <details class="bar-more">
+                <summary class="bar-button" aria-label="More" title="More"><MudIcon Icon="@Icons.Material.Filled.MoreHoriz" /></summary>
+                <div class="bar-menu" onclick="if (event.target.closest('button')) this.parentElement.open = false">
+                    <button type="button" class="quiet-button" @onclick="ToggleArrange">Arrange cards</button>
+                    @if (_me is { IsAdmin: true })
+                    {
+                        <label>Refresh by itself
+                            <select value="@_minutes" @onchange="SetMinutesAsync">
+                                <option value="0">When I ask</option>
+                                <option value="15">Every 15 minutes</option>
+                                <option value="60">Every hour</option>
+                                <option value="1440">Once a day</option>
+                            </select>
+                        </label>
+                    }
+                </div>
+            </details>
+        }
+    </div>
 
     @if (_arranging)
     {
@@ -105,25 +132,8 @@ else
     }
     else
     {
-        var kinds = waiting.GroupBy(c => c.Definition.Category).OrderBy(g => g.Key).ToList();
-        // A chosen kind that has emptied since is forgotten.
-        if (_kind is { } chosen && kinds.All(g => g.Key != chosen)) _kind = null;
         var lead = _kind is null ? waiting.FirstOrDefault(c => c.Status == ResultStatus.Ok && c.Result is not null &&
             c.State != CardState.CheckMe && Groups().First().Cards.Contains(c)) : null;
-        @if (kinds.Count > 1)
-        {
-            <div class="kind-filter" role="group" aria-label="Show one kind of card">
-                <button type="button" class="@(_kind is null ? "on" : null)" aria-pressed="@(_kind is null ? "true" : "false")"
-                        @onclick="() => _kind = null"><strong>@waiting.Count</strong> Everything</button>
-                @foreach (var kind in kinds)
-                {
-                    <button type="button" class="@KindTone(kind.Key) @(_kind == kind.Key ? "on" : null)" aria-pressed="@(_kind == kind.Key ? "true" : "false")"
-                            @onclick="() => _kind = kind.Key">
-                        <MudIcon Icon="@KindIcon(kind.Key)" /><strong>@kind.Count()</strong> @Display.Kind(kind.Key)
-                    </button>
-                }
-            </div>
-        }
         @foreach (var group in Groups())
         {
             // The owner's own order when there is one, otherwise as loaded: most money at risk, then oldest.
@@ -530,10 +540,14 @@ else
 
     private static string Time(DateTime? utc) => utc?.ToLocalTime().ToString("dd MMM, HH:mm") ?? "never";
 
-    private async Task SetMinutesAsync(int minutes)
+    private void ChooseKind(ChangeEventArgs change) =>
+        _kind = Enum.TryParse<CardCategory>(change.Value?.ToString(), out var kind) ? kind : null;
+
+    private async Task SetMinutesAsync(ChangeEventArgs change)
     {
-        _minutes = minutes;
+        if (!int.TryParse(change.Value?.ToString(), out var minutes)) return;
         await Dashboard.SetRefreshMinutesAsync(minutes);
+        _minutes = minutes;
     }
 
     private Task RemoveAsync(int id) => RunAsync(() => Dashboard.RemoveAsync(id));

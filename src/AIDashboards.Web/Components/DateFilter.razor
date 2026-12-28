@@ -1,3 +1,18 @@
+@if (Compact)
+{
+    <select aria-label="Dates" value="@Period" @onchange="e => Changed.InvokeAsync((e.Value?.ToString() ?? DatePeriods.Today, From, To))">
+        @foreach (var (value, text) in DatePeriods.All)
+        {
+            <option value="@value">@text</option>
+        }
+    </select>
+    @if (Period == DatePeriods.Custom)
+    {
+        <div class="date-filter own-dates">@Own</div>
+    }
+}
+else
+{
 <div class="date-filter" role="group" aria-label="Dates">
     @foreach (var (value, text) in DatePeriods.All)
     {
@@ -6,16 +21,23 @@
     }
     @if (Period == DatePeriods.Custom)
     {
-        <label>Start date <input type="date" value="@Iso(From)" @onchange="e => Changed.InvokeAsync((Period, Day(e), To))" /></label>
-        <label>End date <input type="date" value="@Iso(To)" @onchange="e => Changed.InvokeAsync((Period, From, Day(e)))" /></label>
+        @Own
     }
 </div>
+}
 
 @code {
+    /// <summary>One box in place of a row of buttons.</summary>
+    [Parameter] public bool Compact { get; set; }
     [Parameter] public string Period { get; set; } = DatePeriods.Today;
     [Parameter] public DateOnly? From { get; set; }
     [Parameter] public DateOnly? To { get; set; }
     [Parameter] public EventCallback<(string Period, DateOnly? From, DateOnly? To)> Changed { get; set; }
+
+    private RenderFragment Own => @<text>
+        <label>Start date <input type="date" value="@Iso(From)" @onchange="e => Changed.InvokeAsync((Period, Day(e), To))" /></label>
+        <label>End date <input type="date" value="@Iso(To)" @onchange="e => Changed.InvokeAsync((Period, From, Day(e)))" /></label>
+    </text>;
 
     private static string Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd") ?? "";
 
