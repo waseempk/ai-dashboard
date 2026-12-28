@@ -65,6 +65,26 @@ public sealed class LinkFinderTests
         Assert.Equal(["Lines.InvoiceRef>Headers.InvoiceRef"],
             Find(Make.Table("Lines", 10, Make.Id(), Make.Int("InvoiceRef")), Make.Table("Headers", 10, Make.Id("InvoiceRef"))));
 
+    [Theory]
+    [InlineData("CustomerId", "Customers", true)]
+    [InlineData("OrderStatusId", "OrderStatus", true)]
+    [InlineData("OrderStatusId", "OrderStatuses", true)]
+    [InlineData("cust_id", "Customers", false)]
+    [InlineData("StatusId", "Status", false)]
+    [InlineData("category_id", "Categories", false)]
+    public void Only_a_full_and_particular_name_is_clear(string column, string table, bool clear)
+    {
+        var tables = new[] { Make.Table("Sales", 10, Make.Id("SaleNo"), Make.Int(column)), Make.Table(table) };
+        Assert.Equal(clear, Assert.Single(LinkFinder.Candidates(tables, tables, [])).Clear);
+    }
+
+    [Fact]
+    public void A_shared_word_as_the_key_itself_is_not_clear()
+    {
+        var tables = new[] { Make.Table("Lines", 10, Make.Id(), Make.Int("StatusId")), Make.Table("Stages", 10, Make.Id("StatusId")) };
+        Assert.False(Assert.Single(LinkFinder.Candidates(tables, tables, [])).Clear);
+    }
+
     [Fact]
     public void Does_not_guess_between_two_tables() => Assert.Empty(Find(
         Make.Table("Sales", 10, Make.Id(), Make.Int("cust_id")), Make.Table("Customers"), Make.Table("CustomerGroups")));
@@ -72,6 +92,42 @@ public sealed class LinkFinderTests
     [Fact]
     public void Does_not_link_text_to_a_number_key() => Assert.Empty(Find(
         Make.Table("Sales", 10, Make.Id(), Make.Text("CustomerId")), Make.Table("Customers")));
+}
+
+public sealed class StrongLinkTests
+{
+    [SqlServerFact]
+    public async Task Only_a_guess_that_can_hardly_be_wrong_is_used_without_asking()
+    {
+        using var db = new SqlServerDatabase(withSample: false);
+        db.Sql("""
+            CREATE TABLE Customers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Suppliers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Warehouses (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Drivers (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            -- The status of orders. Invoices have another one, whose numbers also exist here.
+            CREATE TABLE Status (Id int IDENTITY PRIMARY KEY, Name varchar(20));
+            CREATE TABLE Invoices (Id int IDENTITY PRIMARY KEY, CustomerId int, StatusId int, WarehouseId int, SupplierId int, DriverId int, InvoiceDate date);
+            WITH n AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects) SELECT i INTO #n FROM n;
+            INSERT INTO Customers SELECT CONCAT('c', i) FROM #n WHERE i <= 50;
+            INSERT INTO Suppliers SELECT CONCAT('s', i) FROM #n WHERE i <= 50;
+            INSERT INTO Drivers SELECT CONCAT('d', i) FROM #n WHERE i <= 50;
+            INSERT INTO Warehouses SELECT CONCAT('w', i) FROM #n WHERE i <= 3;
+            INSERT INTO Status SELECT CONCAT('x', i) FROM #n WHERE i <= 5;
+            -- 3% of the suppliers, and 10% of the drivers, are not there.
+            INSERT INTO Invoices SELECT i % 50 + 1, i % 5 + 1, i % 3 + 1, IIF(i <= 6, 900, i % 50 + 1), IIF(i <= 20, 900, i % 50 + 1), '2026-06-01' FROM #n;
+            """);
+
+        var links = (await new SchemaAnalyser(new SqlServerProvider(db.Settings())).RunAsync()).Links.ToDictionary(l => l.FromColumn);
+
+        Assert.Equal(["CustomerId", "StatusId", "SupplierId", "WarehouseId"], links.Keys.Order());
+        Assert.Equal(["CustomerId"], links.Values.Where(l => l.Strong).Select(l => l.FromColumn));
+        Assert.Equal((100, 97), (links["StatusId"].MatchPercent, links["SupplierId"].MatchPercent));
+        // It is still known after it is saved, and one saved before there were strong ones is asked about.
+        var saved = JsonSerializer.Serialize(links["CustomerId"]);
+        Assert.False(JsonSerializer.Deserialize<Link>(saved)!.Doubtful);
+        Assert.True(JsonSerializer.Deserialize<Link>("""{"FromTable":"a","FromColumn":"b","ToTable":"c","ToColumn":"d","Inferred":true,"MatchPercent":100}""")!.Doubtful);
+    }
 }
 
 public sealed class AnalyserLimitTests
@@ -190,6 +246,8 @@ public sealed class LargeDatabaseTests(ITestOutputHelper output)
                     "Orders.cust_id>Customers?", "Payments.InvoiceId>Invoices",
                 }.Order(),
                 links);
+            // Only the short name leaves a doubt.
+            Assert.Equal(["cust_id"], result.Links.Where(l => l.Doubtful).Select(l => l.FromColumn));
 
             // The saved result must hold no values from the data.
             var saved = JsonSerializer.Serialize(result);

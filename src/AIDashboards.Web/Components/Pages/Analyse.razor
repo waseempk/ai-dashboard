@@ -2,7 +2,6 @@
 @attribute [Authorize(Roles = "Admin")]
 @using AIDashboards.Db
 @inject ConnectionService Connections
-@inject NavigationManager Navigation
 @implements IDisposable
 
 <PageTitle>Tables and links</PageTitle>
@@ -69,13 +68,11 @@ else
         </div>
 
         <section class="panel">
-            <h2>Are these links right?</h2>
-            <p>Cards are built on how your tables connect. Untick anything that looks wrong.</p>
-            <LinksEditor @ref="_editor" @key="analysis.TakenUtc" />
+            <h2>How your tables connect</h2>
+            <p>Cards are built on these links. You do not have to check them: the app asks when it is not sure and a card needs one. Untick a link that is wrong, and new cards will not use it. Cards you already have stay as they are.</p>
+            <LinksEditor @key="analysis.TakenUtc" />
             <div class="actions">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">
-                    Confirm links and suggest cards
-                </MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suggest">Suggest cards</MudButton>
             </div>
         </section>
 
@@ -167,15 +164,7 @@ else
         }
     }
 
-    private LinksEditor? _editor;
-
     private async Task LoadAsync() => _analysis = await Connections.LatestAnalysisAsync();
-
-    private async Task ConfirmLinksAsync()
-    {
-        await _editor!.ConfirmAsync();
-        Navigation.NavigateTo("/suggest");
-    }
 
     private async Task ChooseAsync(AnalysedTable table, bool chosen)
     {

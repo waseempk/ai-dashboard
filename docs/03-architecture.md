@@ -198,7 +198,7 @@ Either way Windows may warn until the app earns reputation.
 ## Changes after approval (25 December 2026)
 
 - **Status names.** With the owner's permission, shown line by line first, the names held by status and type columns and their lookup tables are sent (at most 20 per column, 30 characters each). The AI picks which match "unpaid", "waiting" and so on; the app accepts a pick only if every value was in what it sent, and the owner approves the card.
-- **Links.** The owner reviews them before suggestions, and can reject or add links.
+- **Links.** Links the database declares and strong guesses are used without asking; a doubtful one is asked about when a card needs it ([04](04-ai-design.md#missing-foreign-keys-and-unclear-names)). An administrator can reject or add links under Tables and links.
 - **Dashboard.** Named sections and drag-and-drop ordering (drag-and-drop was outside the first version).
 
 ## Users, sharing, several databases and AI agents (25 December 2026)
@@ -221,4 +221,4 @@ Asked for by the owner; teams and roles were out of scope in the first brief.
 
 ## Guided card setup (25 December 2026)
 
-Suggest cards works in four steps, each corrected by the owner: the kind of system, the things the business tracks, the links, and what to show. Identifying the system is one extra AI request with table and column names only. The result is stored per database (`Answers`, topic `profile`) and is passed to the analysts and reviewer as data. Steps 1 to 3 are the administrator's; editors start at step 4. Cards still reach the dashboard only after the owner approves them.
+Suggest cards works in three steps, each corrected by the owner: the kind of system, the things the business tracks, and what to show. Identifying the system is one extra AI request with table and column names only. The result is stored per database (`Answers`, topic `profile`) and is passed to the analysts and reviewer as data. Steps 1 and 2 are the administrator's; editors start at step 3. Cards still reach the dashboard only after the owner approves them.

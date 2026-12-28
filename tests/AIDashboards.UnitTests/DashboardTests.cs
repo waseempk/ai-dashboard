@@ -178,6 +178,13 @@ public sealed class DashboardServiceTests
         Assert.Contains(link, await app.Connections.LinksAsync([]));
         await app.Connections.DecideLinksAsync([(link, false)]);
         Assert.Empty(await app.Connections.LinksAsync([link]));
+
+        // Refused stays refused however sure the app is, and confirming takes the doubt away.
+        var guess = new AIDashboards.Db.Link("Orders", "CustomerId", "Customers", "Id", true, 100) { Strong = true };
+        await app.Connections.DecideLinksAsync([(guess, false)]);
+        Assert.Empty(await app.Connections.LinksAsync([guess]));
+        await app.Connections.DecideLinksAsync([(guess with { Strong = false }, true)]);
+        Assert.False(Assert.Single(await app.Connections.LinksAsync([guess with { Strong = false }])).Doubtful);
     }
 
     [SqlServerFact]

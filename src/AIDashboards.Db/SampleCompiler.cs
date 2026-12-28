@@ -21,7 +21,7 @@ public sealed class SampleCompiler(ISqlDialect dialect)
         return Finish(select, $"{Source(table, Name)} AS {Name("s")}{order}", SampleRows, names, table);
     }
 
-    /// <summary>Of the recent values in one column, how many exist in another table's key.</summary>
+    /// <summary>Of the recent values in one column, how many exist in another table's key, and how many different ones there are.</summary>
     public CompiledQuery LinkTest(TableDetail from, string column, TableDetail to, string key)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -37,7 +37,7 @@ public sealed class SampleCompiler(ISqlDialect dialect)
             $"{Source(from, Name)} AS {Name("s")} WHERE {source} IS NOT NULL{order}", SampleRows);
         var target = $"{Name("t")}.{Name(key)}";
 
-        return Finish($"COUNT(*) AS {Name("n")}, COUNT({target}) AS {Name("m")}",
+        return Finish($"COUNT(*) AS {Name("n")}, COUNT({target}) AS {Name("m")}, COUNT(DISTINCT {Name("b")}.{Name("v")}) AS {Name("d")}",
             $"({inner}) AS {Name("b")} LEFT JOIN {Source(to, Name)} AS {Name("t")} ON {target} = {Name("b")}.{Name("v")}",
             1, names, from, to);
     }

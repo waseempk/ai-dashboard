@@ -368,7 +368,7 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
                     question.ByAi = true;
                 }
 
-            var suggestion = new Suggestion(mapped.Definition, mapped.Questions, card.Assumptions.Take(5).ToList(), card);
+            var suggestion = new Suggestion(mapped.Definition, mapped.Questions, [.. card.Assumptions.Take(5), .. mapped.Assumptions.Distinct()], card);
             if (errors.Count == 0 && mapped.Questions.Any(q => q.Kind == "link" && q.Answer is ["no"]))
             {
                 leftOut.Add(new LeftOut(mapped.Definition.Title, "It relies on a connection between your records that you said is wrong."));

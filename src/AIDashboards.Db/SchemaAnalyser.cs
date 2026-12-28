@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AIDashboards.Core;
 
@@ -24,7 +25,15 @@ public sealed record AnalysedTable
     public string? Problem { get; set; }
 }
 
-public sealed record Link(string FromTable, string FromColumn, string ToTable, string ToColumn, bool Inferred, int? MatchPercent = null);
+public sealed record Link(string FromTable, string FromColumn, string ToTable, string ToColumn, bool Inferred, int? MatchPercent = null)
+{
+    /// <summary>Worked out by the app, and sure enough to use without asking.</summary>
+    public bool Strong { get; init; }
+
+    /// <summary>A guess that somebody has to confirm before a card may rely on it.</summary>
+    [JsonIgnore]
+    public bool Doubtful => Inferred && !Strong;
+}
 
 /// <summary>Names, counts and dates. No rows and no values.</summary>
 public sealed record AnalysisResult
@@ -48,6 +57,8 @@ public sealed record AnalysisProgress(AnalysisStep Step, int Done, int Total);
 public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
 {
     private const int LinkThresholdPercent = 95;
+    // A few small numbers exist in almost any table, so a match on them says little.
+    private const int StrongPercent = 99, StrongValues = 10;
     private const int MaximumCodes = 30;
     private const int MaximumFailuresInARow = 5;
 
@@ -176,7 +187,10 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
                 if (total == 0) continue;
                 var percent = (int)(Convert.ToInt64(row[1], CultureInfo.InvariantCulture) * 100 / total);
                 if (percent >= LinkThresholdPercent)
-                    result.Links.Add(new Link(guess.From.Name, guess.Column, guess.To.Name, guess.Key, true, percent));
+                    result.Links.Add(new Link(guess.From.Name, guess.Column, guess.To.Name, guess.Key, true, percent)
+                    {
+                        Strong = guess.Clear && percent >= StrongPercent && Convert.ToInt64(row[2], CultureInfo.InvariantCulture) >= StrongValues,
+                    });
             }
             catch (Exception error) when (error is not OperationCanceledException && !cancel.IsCancellationRequested)
             {

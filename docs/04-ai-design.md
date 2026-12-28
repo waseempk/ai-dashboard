@@ -40,8 +40,9 @@ Row counts and dates are used **only inside the app**. They are not sent to the 
 
 1. Candidate link: the column name matches another table's key (`CustomerId`, `cust_id`) and types match.
 2. Test it on up to 1,000 recent values. At least 95% must exist in the other table. The check runs locally.
-3. Inferred links are marked. A card that relies on one asks: "Is each invoice linked to a customer by this number?" with example rows.
-4. For names like `tblTrx01`, the AI sees column names and links. If it cannot tell, it asks. The user can name the table once ("These are invoices"), and the name is remembered.
+3. A guess is **strong** when the whole name matches (`CustomerId`, not `cust_id`), the name is not a word many tables share (status, type, category and so on), at least 99% of the values exist in the other table, and at least 10 different values were checked. A strong guess is used without asking, and a card that relies on it says so under "What was assumed".
+4. Any other guess is doubtful. The owner is asked about it only when a suggested card relies on it. Nobody has to look through a list of links.
+5. For names like `tblTrx01`, the AI sees column names and links. If it cannot tell, it asks. The user can name the table once ("These are invoices"), and the name is remembered.
 
 ### Status codes with no lookup table
 
@@ -190,8 +191,8 @@ Code decides. The AI's own certainty can only lower a level.
 
 | Level | Conditions | What happens |
 |---|---|---|
-| Ready | No open question, links declared or confirmed, all checks pass | Shown for confirmation |
-| Ask | An open question, an inferred link, or a sanity warning | Shown with one question at a time |
+| Ready | No open question, links declared, strong or confirmed, all checks pass | Shown for confirmation |
+| Ask | An open question, a doubtful link, or a sanity warning | Shown with one question at a time |
 | Leave out | Invalid definition, query fails, or the user answers "I don't know" | Not shown. Listed under "Ideas we left out" with the reason. |
 
 No card reaches the dashboard without the user pressing "Looks right, add it".

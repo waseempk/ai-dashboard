@@ -207,18 +207,7 @@ else
                        Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
             <div class="actions">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmEntitiesAsync"
-                           Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm and check the links</MudButton>
-            </div>
-        </section>
-    }
-    else if (_step == 3)
-    {
-        <section class="panel">
-            <h2>How they connect</h2>
-            <p>Cards are built on these links. Untick anything that looks wrong.</p>
-            <LinksEditor @ref="_links" ChosenOnly="true" />
-            <div class="actions">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmLinksAsync">Confirm links</MudButton>
+                           Disabled="@(!_profile.Entities.Any(e => e.Use))">Confirm</MudButton>
             </div>
         </section>
     }
@@ -251,6 +240,7 @@ else
                     </ul>
                 </div>
             }
+            <p class="muted">The app connects your tables by itself, and asks you about a connection only when it is not sure and a card needs it.</p>
             <p class="muted">Two AI analysts propose cards and a reviewer checks them: three AI requests. No rows are sent.</p>
             <div class="actions">
                 @{
@@ -274,14 +264,13 @@ else
 }
 
 @code {
-    private static readonly string[] Names = ["Your system", "What you track", "Links", "What to show"];
+    private static readonly string[] Names = ["Your system", "What you track", "What to show"];
 
     private BusinessProfile? _profile;
     private AiRequest? _understand;
     private SuggestScreen? _screen;
     private DatabaseStructure? _structure;
     private List<BusinessGoal> _goals = [];
-    private LinksEditor? _links;
     private (string Text, string? Link, string? Action)? _problem;
     private string? _error, _working, _note, _newName, _newTable;
     private CancellationTokenSource? _running;
@@ -323,7 +312,7 @@ else
             // A system identified before there were checklists gets them from its kind.
             if (_profile is { Areas.Count: 0 }) _profile.Areas = Catalogue.Guess(_profile.SystemType);
             // Editors use what the administrator set up and choose only what to see.
-            if (!_admin) await GoAsync(4);
+            if (!_admin) await GoAsync(3);
             else if (_profile is null)
             {
                 _understand = await Reviews.PrepareUnderstandAsync();
@@ -347,7 +336,7 @@ else
         try
         {
             if (step == 2) _structure = await Connections.StructureAsync();
-            if (step == 4)
+            if (step == 3)
             {
                 LoadGoals();
                 _note = _profile?.Note;
@@ -410,11 +399,11 @@ else
         (_newName, _newTable) = (null, null);
     }
 
-    // The chosen things decide which tables are studied, and so which links are offered.
+    // The chosen things decide which tables are studied, and so which links are found.
     private Task ConfirmEntitiesAsync() => RunAsync("Studying those tables and finding how they connect. Nothing is sent.", async cancel =>
     {
         await StudyEntitiesAsync(cancel);
-        _step = 3;
+        await GoAsync(3);
     });
 
     private async Task StudyEntitiesAsync(CancellationToken cancel)
@@ -431,12 +420,6 @@ else
         }
         var others = _structure!.Tables.Select(t => t.Name).Where(n => !wanted.Contains(n)).ToHashSet();
         await Connections.AnalyseAsync(new TableChoices(wanted, others), new Progress<AnalysisProgress>(), cancel);
-    }
-
-    private async Task ConfirmLinksAsync()
-    {
-        await _links!.ConfirmAsync();
-        await GoAsync(4);
     }
 
     private Task BuildAsync(bool shareNames) => RunAsync("Building your cards. This can take a few minutes.",

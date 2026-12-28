@@ -6,16 +6,36 @@
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
 }
-@foreach (var row in _links)
-{
-    <div>
-        <MudCheckBox T="bool" Value="row.Use" ValueChanged="v => UseAsync(row, v)" Color="Color.Primary" Dense="true"
-                     Label="@Sentence(row.Link)" />
-    </div>
-}
 @if (_links.Count == 0)
 {
     <p class="muted">No links were found. You can add them below.</p>
+}
+else
+{
+    <MudTextField @bind-Value="_search" Label="Find a link by table or column" Immediate="true" Clearable="true" />
+    <MudTable Breakpoint="Breakpoint.None" Items="_links" Filter="Matches" Dense="true" Hover="true" T="LinkRow" Elevation="0" Outlined="true">
+        <HeaderContent>
+            <MudTh>Use</MudTh><MudTh>Table</MudTh><MudTh>Belongs to</MudTh><MudTh>By</MudTh><MudTh>How the app knows</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd>
+                <MudCheckBox T="bool" Value="context.Use" ValueChanged="v => UseAsync(context, v)"
+                             aria-label="@($"Use the link from {context.Link.FromTable} to {context.Link.ToTable} by {context.Link.FromColumn}")" />
+            </MudTd>
+            <MudTd>@context.Link.FromTable</MudTd>
+            <MudTd>@context.Link.ToTable</MudTd>
+            <MudTd>@context.Link.FromColumn</MudTd>
+            <MudTd>
+                @How(context)
+                @if (context is { Use: true, Decided: false, Link.Doubtful: true })
+                {
+                    <div><button type="button" class="quiet-button" @onclick="() => UseAsync(context, true)">It is right</button></div>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>No link matches.</NoRecordsContent>
+        <PagerContent><MudTablePager PageSizeOptions="new[] { 25, 100 }" /></PagerContent>
+    </MudTable>
 }
 @if (_structure is null)
 {
@@ -37,40 +57,50 @@ else
     {
         public required Link Link { get; init; }
         public bool Use { get; set; }
+        /// <summary>Somebody said that it is right.</summary>
+        public bool Decided { get; set; }
+        public bool ByHand { get; init; }
     }
 
     private List<LinkRow> _links = [];
     private DatabaseStructure? _structure;
-    private string? _from, _to, _error;
-
-    /// <summary>Show only links between tables that are in use.</summary>
-    [Parameter] public bool ChosenOnly { get; set; }
+    private string? _from, _to, _error, _search;
 
     protected override Task OnInitializedAsync() => LoadAsync();
-
-    /// <summary>Records every link as it stands, so what was looked at counts as confirmed.</summary>
-    public Task ConfirmAsync() => Connections.DecideLinksAsync(_links.Select(r => (r.Link, r.Use)));
 
     private async Task LoadAsync()
     {
         if (await Connections.LatestAnalysisAsync() is not { } analysis) return;
         var used = await Connections.LinksAsync(analysis.Result.Links);
         static (string, string, string, string) Ends(Link l) => (l.FromTable, l.FromColumn, l.ToTable, l.ToColumn);
-        var kept = used.Select(Ends).ToHashSet();
+        var kept = used.ToDictionary(Ends);
         var found = analysis.Result.Links.Select(Ends).ToHashSet();
         var chosen = analysis.Result.Tables.Where(t => t.Chosen).Select(t => t.Name).ToHashSet();
-        _links = analysis.Result.Links.Where(l => !ChosenOnly || chosen.Contains(l.FromTable) && chosen.Contains(l.ToTable)).Select(l => new LinkRow { Link = l, Use = kept.Contains(Ends(l)) })
-            .Concat(used.Where(l => !found.Contains(Ends(l))).Select(l => new LinkRow { Link = l, Use = true }))
+        _links = analysis.Result.Links
+            .Select(l => new LinkRow { Link = l, Use = kept.ContainsKey(Ends(l)), Decided = l.Inferred && kept.GetValueOrDefault(Ends(l)) is { Inferred: false } })
+            .Concat(used.Where(l => !found.Contains(Ends(l))).Select(l => new LinkRow { Link = l, Use = true, ByHand = true }))
+            // The tables cards are made from come first.
+            .OrderByDescending(r => chosen.Contains(r.Link.FromTable))
+            .ThenBy(r => r.Link.FromTable, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Link.FromColumn, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
-    private static string Sentence(Link link) =>
-        $"{link.FromTable} belongs to {link.ToTable} (by {link.FromColumn})" +
-        (link.Inferred ? $". Worked out from the data: {link.MatchPercent}% match" : "");
+    private static string How(LinkRow row) => row switch
+    {
+        { Use: false } => "Not used",
+        { ByHand: true } => "Added by hand",
+        { Decided: true } => "Confirmed",
+        { Link.Doubtful: true } => $"Not sure: {row.Link.MatchPercent}% match. Asked when a card needs it.",
+        { Link.Inferred: true } => $"Worked out from the data: {row.Link.MatchPercent}% match",
+        _ => "The database says so",
+    };
+
+    private bool Matches(LinkRow row) => string.IsNullOrWhiteSpace(_search) ||
+        new[] { row.Link.FromTable, row.Link.FromColumn, row.Link.ToTable }.Any(x => x.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private async Task UseAsync(LinkRow row, bool use)
     {
-        row.Use = use;
+        (row.Use, row.Decided) = (use, use && row.Link.Inferred);
         await Connections.DecideLinksAsync([(row.Link, use)]);
     }
 

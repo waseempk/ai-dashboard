@@ -120,6 +120,26 @@ public sealed class CardSuggesterTests
     }
 
     [SqlServerFact]
+    public async Task A_strong_link_is_used_without_asking_and_named_on_the_card()
+    {
+        using var s = await Study.RunAsync();
+        var sure = s.Analysis.Links.Select(l => l.FromColumn == "cust_id" ? l with { Strong = true } : l).ToList();
+        var card = Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, sure, Context, Nothing)).Cards);
+        Assert.Equal(["values"], card.Questions.Select(q => q.Kind));
+        Assert.Contains("Orders are matched to customers by \"cust_id\". The app worked this out from your data.", card.Assumptions);
+
+        // One that nobody confirmed is asked about, and one the database declares needs no words.
+        var asked = Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, s.Analysis.Links, Context, Nothing)).Cards);
+        Assert.Empty(asked.Assumptions);
+        Assert.StartsWith("Does \"cust_id\" in orders say which one of customers it belongs to?", asked.Questions[1].Text);
+        var declared = s.Analysis.Links.Select(l => l with { Inferred = false }).ToList();
+        Assert.Empty(Assert.Single((await new CardSuggester(s.Provider, new FakeAi(Reply(WaitingOrders(s))))
+            .SuggestAsync(s.Payload, declared, Context, Nothing)).Cards).Assumptions);
+    }
+
+    [SqlServerFact]
     public async Task Understanding_the_database_keeps_only_real_tables_and_sends_names_only()
     {
         using var s = await Study.RunAsync();
