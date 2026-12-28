@@ -3,6 +3,7 @@
 @attribute [ExcludeFromInteractiveRouting]
 @inject AccountService Accounts
 @inject NavigationManager Navigation
+@using AIDashboards.Data
 
 <PageTitle>Sign in</PageTitle>
 
@@ -48,7 +49,17 @@
 
     private async Task SubmitAsync()
     {
-        if (await Accounts.CheckAsync(UserName ?? "", Password ?? "") is { } user)
+        AppUser? user;
+        try
+        {
+            user = await Accounts.CheckAsync(UserName ?? "", Password ?? "", LoginThrottle.AddressOf(HttpContext.Connection.RemoteIpAddress));
+        }
+        catch (TooManyTriesException error)
+        {
+            _error = error.Message;
+            return;
+        }
+        if (user is not null)
         {
             await AccountService.SignInAsync(HttpContext, user);
             Navigation.NavigateTo(AccountService.PageAfterSignIn(ReturnUrl));

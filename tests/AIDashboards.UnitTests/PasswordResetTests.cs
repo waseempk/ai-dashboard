@@ -105,6 +105,112 @@ public sealed class PasswordResetTests : IDisposable, IDbContextFactory<AppDbCon
         Assert.Equal(0, await db.Audit.CountAsync());
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddYears(56);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task Bad_tries_slow_down_their_own_address_and_not_the_real_person()
+    {
+        var clock = new Clock();
+        var waited = 0.0;
+        var throttle = new LoginThrottle(clock, delay => { waited = delay.TotalSeconds; return Task.CompletedTask; });
+        async Task<double> TryAsync(string name, string address, bool right = false)
+        {
+            waited = 0;
+            Assert.Equal(right, await throttle.TryAsync(name, address, () => Task.FromResult(right)));
+            return waited;
+        }
+
+        var delays = new List<double>();
+        for (var i = 0; i < 9; i++) delays.Add(await TryAsync("boss", "10.0.0.9"));
+        Assert.Equal([0, 0, 0, 2, 4, 8, 16, 30, 30], delays);
+        Assert.Equal(0, await TryAsync("BOSS", "10.0.0.5", right: true));
+        Assert.Equal(0, await TryAsync("eve", "10.0.0.9"));
+        Assert.Equal(30, await TryAsync("Boss", "10.0.0.9", right: true));
+        Assert.Equal(0, await TryAsync("boss", "10.0.0.9"));
+
+        // Going through names is slowed too, and signing in with an account of one's own does not clear that.
+        for (var i = 0; i < 9; i++) Assert.Equal(0, await TryAsync($"name{i}", "10.0.0.9"));
+        Assert.Equal(2, await TryAsync("own", "10.0.0.9", right: true));
+        Assert.Equal(2, await TryAsync("other", "10.0.0.9"));
+        Assert.Equal(4, await TryAsync("another", "10.0.0.9"));
+        Assert.Equal(0, await TryAsync("another", "10.0.0.5"));
+
+        clock.Now += TimeSpan.FromMinutes(16);
+        Assert.Equal(0, await TryAsync("another", "10.0.0.9"));
+    }
+
+    [Fact]
+    public async Task Only_a_few_tries_wait_and_the_rest_are_refused()
+    {
+        var throttle = new LoginThrottle();
+        var hold = new TaskCompletionSource<bool>();
+        var same = Enumerable.Range(0, LoginThrottle.MostWaitingForName).Select(_ => throttle.TryAsync("boss", "a", () => hold.Task)).ToList();
+        await Assert.ThrowsAsync<TooManyTriesException>(() => throttle.TryAsync("boss", "a", () => Task.FromResult(true)));
+        Assert.True(await throttle.TryAsync("boss", "b", () => Task.FromResult(true)));
+
+        var others = Enumerable.Range(same.Count, LoginThrottle.MostWaitingForAddress - same.Count)
+            .Select(i => throttle.TryAsync($"name{i}", "a", () => hold.Task)).ToList();
+        await Assert.ThrowsAsync<TooManyTriesException>(() => throttle.TryAsync("new", "a", () => Task.FromResult(true)));
+
+        hold.SetResult(true);
+        await Task.WhenAll([.. same, .. others]);
+        Assert.True(await throttle.TryAsync("boss", "a", () => Task.FromResult(true)));
+    }
+
+    [Fact]
+    public async Task Names_and_addresses_past_the_limit_share_a_gate_and_still_work()
+    {
+        var throttle = new LoginThrottle(wait: _ => Task.CompletedTask);
+        for (var i = 0; i < 1200; i++)
+        {
+            await throttle.TryAsync($"n{i}", "one", () => Task.FromResult(false));
+            await throttle.TryAsync("n", $"address {i}", () => Task.FromResult(false));
+        }
+        Assert.True(await throttle.TryAsync("boss", "one", () => Task.FromResult(true)));
+        Assert.True(await throttle.TryAsync("boss", "new", () => Task.FromResult(true)));
+    }
+
+    [Theory]
+    [InlineData("::ffff:10.0.0.5", "10.0.0.5")]
+    [InlineData("10.0.0.5", "10.0.0.5")]
+    [InlineData("::1", "::1")]
+    [InlineData("2001:db8:1:2:3:4:5:6", "20010DB800010002")]
+    [InlineData("2001:db8:1:2:9999::1", "20010DB800010002")]
+    [InlineData("fe80::1", "fe80::1")]
+    public void An_address_stands_for_one_computer(string address, string expected) =>
+        Assert.Equal(expected, LoginThrottle.AddressOf(System.Net.IPAddress.Parse(address)));
+
+    [Fact]
+    public async Task A_made_up_or_switched_off_name_is_refused_as_slowly_as_a_real_one()
+    {
+        var by = new Me((await StartAsync()).Id, "boss", UserRole.Admin);
+        await _accounts.AddAsync(by, "off", "Off", Old, UserRole.Viewer);
+        await _accounts.ChangeAsync(by, (await _accounts.ListAsync()).Single(u => u.UserName == "off").Id, UserRole.Viewer, false);
+        Assert.Null(await _accounts.CheckAsync("off", Old));
+
+        async Task<double> MedianAsync(string name)
+        {
+            var times = new List<double>();
+            for (var i = 0; i < 15; i++)
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                // A new address each time, so that nothing is delayed.
+                Assert.Null(await _accounts.CheckAsync(name, "wrong-password", $"{name}{i}"));
+                times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+            return times.Order().ElementAt(7);
+        }
+
+        var (real, none, off) = (await MedianAsync("boss"), await MedianAsync("nobody"), await MedianAsync("off"));
+        // Without the comparison a made-up name takes a small fraction of the time. The limits are wide for a busy computer.
+        Assert.InRange(none, real * 0.4, real * 2.5);
+        Assert.InRange(off, real * 0.4, real * 2.5);
+    }
+
     [Fact]
     public async Task A_short_or_mistyped_password_changes_nothing()
     {

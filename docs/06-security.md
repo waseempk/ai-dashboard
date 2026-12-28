@@ -142,14 +142,16 @@ An administrator of the machine can still read the secrets. Say so in the help.
 | AI output | Ids only, checked against what was sent. No tools. Titles are length-limited. |
 | Screen | Blazor encodes text. Never render database or AI text as HTML. |
 | SQL | Quoted identifiers, parameters for values |
-| Export | No export in the basic version |
+| Export | Cells that a spreadsheet would run as a formula are written as text |
 
 A hostile name can at worst cause a poor suggestion, which the user sees before it is used.
 
 ## Who can open the app
 
 - Listens on `localhost` by default.
-- Password required, with a delay after failed tries.
+- Password required, with a delay after failed tries: up to 30 seconds for a name from one address after three, and for an
+  address after twenty. At most 3 tries for a name and 20 for an address wait at a time; more are refused. A name that does
+  not exist takes as long to refuse as a real one. Guessing from many addresses at once is slowed for each address only.
 - A lost administrator password is reset with a command on the computer itself, never on a web page. Anyone who can write
   to the data folder can do it. Once installed, that is the service and administrators of the computer.
 - Network access is an explicit setting and requires HTTPS: the app stops at start-up when an address would answer other

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Claims;
 using AIDashboards.Data;
 using Microsoft.AspNetCore.Authentication;
@@ -7,37 +6,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIDashboards.Web.Services;
-
-/// <summary>Failed tries slow down the next one for that user name.</summary>
-public sealed class LoginThrottle
-{
-    private sealed class Gate
-    {
-        public readonly SemaphoreSlim One = new(1, 1);
-        public int Failures;
-    }
-
-    private const int MostNames = 1000;
-    private readonly ConcurrentDictionary<string, Gate> _gates = new(StringComparer.OrdinalIgnoreCase);
-
-    public async Task<bool> TryAsync(string name, Func<Task<bool>> check)
-    {
-        // Made-up names must not fill the memory: past the limit they share one gate.
-        var gate = _gates.GetOrAdd(_gates.Count < MostNames || _gates.ContainsKey(name) ? name : "", _ => new Gate());
-        await gate.One.WaitAsync();
-        try
-        {
-            if (gate.Failures > 2) await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(gate.Failures - 2, 5))));
-            var ok = await check();
-            gate.Failures = ok ? 0 : gate.Failures + 1;
-            return ok;
-        }
-        finally
-        {
-            gate.One.Release();
-        }
-    }
-}
 
 public sealed record UserInfo(int Id, string UserName, string DisplayName, UserRole Role, bool Active);
 
@@ -79,16 +47,22 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         return user;
     }
 
-    public async Task<AppUser?> CheckAsync(string userName, string password)
+    /// <summary>Compared with when there is no such account, so that a made-up name takes as long to refuse as a real one.</summary>
+    private static readonly string NobodysHash = Hasher.HashPassword(new AppUser(), Guid.NewGuid().ToString());
+
+    /// <param name="address">Where the try comes from, as <see cref="LoginThrottle.AddressOf"/> gives it.</param>
+    /// <exception cref="TooManyTriesException">Others are waiting already. The password was not looked at.</exception>
+    public async Task<AppUser?> CheckAsync(string userName, string password, string address = "")
     {
         var name = userName.Trim().ToLowerInvariant();
         AppUser? user = null;
-        var ok = await throttle.TryAsync(name, async () =>
+        var ok = await throttle.TryAsync(name, address, async () =>
         {
             await using var db = await factory.CreateDbContextAsync();
-            user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.UserName == name && u.Active);
-            return user is not null &&
-                   Hasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
+            user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.UserName == name);
+            // Always the slow part first, whatever the name.
+            var right = Hasher.VerifyHashedPassword(user ?? new AppUser(), user?.PasswordHash ?? NobodysHash, password) != PasswordVerificationResult.Failed;
+            return right && user is { Active: true };
         });
         await using (var db = await factory.CreateDbContextAsync())
         {
@@ -189,7 +163,7 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
     {
         await using var db = await factory.CreateDbContextAsync();
         var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId);
-        return await throttle.TryAsync(user.UserName, () => Task.FromResult(
+        return await throttle.TryAsync(user.UserName, "signed in", () => Task.FromResult(
             Hasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed));
     }
 

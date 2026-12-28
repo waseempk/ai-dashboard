@@ -36,7 +36,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | Done |
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | Done |
 | 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | Done |
-| 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
+| 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | Done |
 | 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
 | | **P3: product direction** | | | |
 | 30 | [Assign, snooze and mark as handled](#30-assign-snooze-and-mark-as-handled) | Idea | | Needs you |
@@ -388,6 +388,10 @@ the dashboard. It comes from saved results: the last good one of each day since 
 **Problem.** Bad tries for a name delay the real person, by up to 30 seconds each, and an unknown name answers faster than a known one.
 
 **Done when** tries are also limited by address, waiting tries are capped, and both cases take the same time.
+
+**Result (28 December 2026).** Bad tries now slow down a name from one address after three, and an address after twenty, so guessing on one computer does
+not delay the real person on another. At most 3 tries for a name and 20 for an address wait; more are refused at once. A
+made-up or switched-off name takes as long as a real one. Guessing from many addresses is slowed for each address only.
 
 ### 29. Dark mode
 

@@ -28,9 +28,17 @@
     private async Task SaveAsync()
     {
         var me = await Current.GetAsync();
-        if (!await Accounts.IsPasswordAsync(me.Id, _old ?? ""))
+        try
         {
-            _message = "The current password is not right.";
+            if (!await Accounts.IsPasswordAsync(me.Id, _old ?? ""))
+            {
+                _message = "The current password is not right.";
+                return;
+            }
+        }
+        catch (TooManyTriesException error)
+        {
+            _message = error.Message;
             return;
         }
         _message = await Accounts.SetPasswordAsync(me, me.Id, _new ?? "");
