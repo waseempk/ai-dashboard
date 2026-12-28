@@ -29,7 +29,12 @@ public sealed record ValueOption(string Value, int Count, string? Label);
 public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
 {
     public const int MaximumCards = 12;
+    /// <summary>How many tables are described with their columns to work out what the system is.</summary>
     public const int SelectionCandidates = 200;
+    /// <summary>More names than this do not fit in one request.</summary>
+    public const int MaximumNames = 5000;
+    /// <summary>The tables with the best score are described even when the AI does not pick them.</summary>
+    private const int AlwaysDescribed = 60;
     /// <summary>
     /// The most requests one round of cards may send: two analysts, one review, one correction and one spare
     /// for a reply that could not be read. Nothing here repeats until it is satisfied.
@@ -88,36 +93,57 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         }).ToList(),
     };
 
-    public static (AiRequest Request, Dictionary<string, string> Ids) SelectionRequest(
-        DatabaseStructure structure, IEnumerable<AnalysedTable> analysed)
+    private static List<string> Candidates(IEnumerable<AnalysedTable> analysed) =>
+        analysed.Where(t => t.LeftOut is null).OrderByDescending(t => t.Score).Take(MaximumNames).Select(t => t.Name).ToList();
+
+    /// <summary>
+    /// The names of all tables, without columns, so that an important one with an unclear name is seen too.
+    /// Null when there are few enough to send their columns at once.
+    /// </summary>
+    public static (AiRequest Request, Dictionary<string, string> Ids)? NamesRequest(IEnumerable<AnalysedTable> analysed)
     {
-        var names = analysed.Where(t => t.LeftOut is null).OrderByDescending(t => t.Score)
-            .Take(SelectionCandidates).Select(t => t.Name).ToList();
+        var names = Candidates(analysed);
+        if (names.Count <= SelectionCandidates) return null;
+        var ids = names.Select((name, i) => (Id: $"t{i + 1}", Name: name)).ToDictionary(t => t.Id, t => t.Name);
+        // One short text for each, because there can be thousands.
+        var tables = JsonSerializer.Serialize(new { tables = ids.Select(t => $"{t.Key} {t.Value}") });
+        return (new AiRequest("Choose tables", Prompts.SelectTables, $"<database_tables>\n{tables}\n</database_tables>", Prompts.SelectionSchema), ids);
+    }
+
+    /// <summary>Table and column names only, to work out what the system is.</summary>
+    /// <param name="names">The tables to describe. Without it, all that could be sent.</param>
+    public static (AiRequest Request, Dictionary<string, string> Ids) UnderstandRequest(
+        DatabaseStructure structure, IEnumerable<AnalysedTable> analysed, IReadOnlyList<string>? names = null)
+    {
+        var found = structure.Tables.ToDictionary(t => t.Name);
         var ids = new Dictionary<string, string>();
         var tables = new List<object>();
-        foreach (var name in names)
+        foreach (var name in names ?? Candidates(analysed))
         {
-            if (structure.Tables.FirstOrDefault(t => t.Name == name) is not { } table) continue;
+            if (!found.TryGetValue(name, out var table)) continue;
             var id = $"t{ids.Count + 1}";
             ids[id] = name;
             tables.Add(new { id, name, columns = table.Columns.Select(c => c.Name) });
         }
         var user = $"<database_tables>\n{JsonSerializer.Serialize(new { tables })}\n</database_tables>";
-        return (new AiRequest("Choose tables", Prompts.SelectTables, user, Prompts.SelectionSchema), ids);
+        return (new AiRequest("Understand database", Prompts.Understand, user, Prompts.UnderstandSchema), ids);
     }
 
-    /// <summary>Table and column names only, to work out what the system is.</summary>
-    public static (AiRequest Request, Dictionary<string, string> Ids) UnderstandRequest(
-        DatabaseStructure structure, IEnumerable<AnalysedTable> analysed)
+    /// <summary>What the AI picked by name, with the tables the app itself is surest of.</summary>
+    private async Task<List<string>?> PickAsync(IReadOnlyList<AnalysedTable> analysed, CancellationToken cancel)
     {
-        var (names, ids) = SelectionRequest(structure, analysed);
-        return (new AiRequest("Understand database", Prompts.Understand, names.User, Prompts.UnderstandSchema), ids);
+        if (NamesRequest(analysed) is not var (request, ids)) return null;
+        var picked = (await AskAsync<Selection>(request, cancel)).Tables.Where(ids.ContainsKey).Select(id => ids[id]).Distinct()
+            .Take(SelectionCandidates - AlwaysDescribed);
+        return Candidates(analysed).Take(AlwaysDescribed).Concat(picked).Concat(Candidates(analysed)).Distinct().Take(SelectionCandidates).ToList();
     }
 
-    public async Task<BusinessProfile> UnderstandAsync(DatabaseStructure structure, IEnumerable<AnalysedTable> analysed,
+    private sealed record Selection(List<string> Tables);
+
+    public async Task<BusinessProfile> UnderstandAsync(DatabaseStructure structure, IReadOnlyList<AnalysedTable> analysed,
         CancellationToken cancel = default)
     {
-        var (request, ids) = UnderstandRequest(structure, analysed);
+        var (request, ids) = UnderstandRequest(structure, analysed, await PickAsync(analysed, cancel));
         var reply = await AskAsync<BusinessProfile>(request, cancel);
         static string Cut(string? text, int length) => text is null ? "" : text.Length <= length ? text : text[..length];
         // Ids are turned back into table names; an entity that names no real table is dropped.
@@ -136,18 +162,6 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
             Goals = reply.Goals.Take(8).Select((g, i) => new BusinessGoal(Cut(g.Title, 80), Cut(g.Description, 200)) { Use = i < 4 }).ToList(),
         };
     }
-
-    public async Task<List<string>> SelectTablesAsync(DatabaseStructure structure, IEnumerable<AnalysedTable> analysed,
-        CancellationToken cancel = default)
-    {
-        var (request, ids) = SelectionRequest(structure, analysed);
-        var reply = await ai.CompleteAsync(request, cancel);
-        var chosen = Read<Selection>(reply.Json).Tables.Where(ids.ContainsKey).Distinct()
-            .Take(TableRanker.MaximumChosen).Select(id => ids[id]).ToList();
-        return chosen.Count > 0 ? chosen : throw new AiException("The AI did not pick any table.", retry: true);
-    }
-
-    private sealed record Selection(List<string> Tables);
 
     public async Task<SuggestionSet> SuggestAsync(SchemaPayload schema, IReadOnlyList<Link> links, QueryContext context,
         IReadOnlyDictionary<(string Topic, string Object), List<string>> remembered,

@@ -29,7 +29,7 @@
         <table class="grid">
             <thead><tr><th>Table</th><th>Column names sent</th><th>Status names sent</th></tr></thead>
             <tbody>
-                @foreach (var table in _tables)
+                @foreach (var table in _tables.Take(_shown))
                 {
                     <tr>
                         <td>@table.Name</td>
@@ -44,6 +44,13 @@
                 }
             </tbody>
         </table>
+        @if (_tables.Count > _shown)
+        {
+            <p>
+                Showing @_shown of @_tables.Count tables.
+                <button type="button" class="quiet-button" @onclick="() => _shown += Page">Show @Math.Min(Page, _tables.Count - _shown) more</button>
+            </p>
+        }
     }
 </div>
 
@@ -52,6 +59,8 @@
     [Parameter, EditorRequired] public string Message { get; set; } = "";
 
     private sealed record Sent(string Name, List<string> Columns, List<string> Values);
+    private const int Page = 200;
+    private int _shown = Page;
     private List<Sent> _tables = [];
     private List<string> _answers = [];
     private string _owner = "", _business = "";
@@ -122,6 +131,9 @@
 
         static Sent Read(JsonElement table)
         {
+            // Only the names of the tables, each after its id.
+            if (table.ValueKind == JsonValueKind.String)
+                return new Sent(table.GetString()![(table.GetString()!.IndexOf(' ') + 1)..], [], []);
             var columns = new List<string>();
             var values = new List<string>();
             foreach (var column in table.GetProperty("columns").EnumerateArray())

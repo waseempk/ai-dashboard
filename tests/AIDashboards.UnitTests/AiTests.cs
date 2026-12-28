@@ -181,6 +181,41 @@ public sealed class CardSuggesterTests
         Assert.Equal(["Topic 6", "Topic 7"], more.Select(e => e.Name));
     }
 
+    [Fact]
+    public async Task In_a_large_database_the_ai_sees_every_name_first_and_then_the_columns_of_its_choice()
+    {
+        // VBAK has the lowest score of a thousand.
+        var names = Enumerable.Range(1, 999).Select(i => $"Filler{i}").Append("VBAK").ToList();
+        var structure = new DatabaseStructure(names.Select(n => Make.Table(n, 10, Make.Id($"Key_{n}"))).ToList(), []);
+        var analysed = names.Select((n, i) => new AnalysedTable { Name = n, Score = 1000 - i, LeftOut = n == "Filler5" ? "Empty" : null }).ToList();
+        var ai = new FakeAi("""{"tables":["t999","t70000","t999"]}""",
+            """{"systemType":"ERP","summary":"","entities":[{"name":"Orders","description":"","tables":["t61"]}],"goals":[]}""");
+
+        var profile = await new CardSuggester(null!, ai).UnderstandAsync(structure, analysed);
+
+        Assert.Equal(["VBAK"], profile.Entities.Single().Tables);
+        Assert.Equal(["Choose tables", "Understand database"], ai.Sent.Select(r => r.Purpose));
+        Assert.Contains("\"t999 VBAK\"", ai.Sent[0].User);
+        Assert.DoesNotContain("Key_", ai.Sent[0].User);
+        Assert.DoesNotContain("Filler5\"", ai.Sent[0].User);
+        Assert.Equal(ai.Sent[0].User, CardSuggester.NamesRequest(analysed)!.Value.Request.User);
+
+        // The second holds the best ones and the choice, up to the limit, and nothing that could not be read before.
+        static List<string> Sent(AiRequest request) => JsonDocument.Parse(request.User.Split('\n')[1]).RootElement.GetProperty("tables")
+            .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToList();
+        var described = Sent(ai.Sent[1]);
+        Assert.Equal(CardSuggester.SelectionCandidates, described.Count);
+        Assert.Contains("Key_VBAK", ai.Sent[1].User);
+        Assert.Contains("Filler60", described);
+        Assert.Empty(described.Except(Sent(CardSuggester.UnderstandRequest(structure, analysed).Request)));
+
+        // A small database takes one request.
+        Assert.Null(CardSuggester.NamesRequest(analysed.Take(201)));
+        ai = new FakeAi("""{"systemType":"ERP","summary":"","entities":[{"name":"Orders","description":"","tables":["t1"]}],"goals":[]}""");
+        await new CardSuggester(null!, ai).UnderstandAsync(structure, analysed.Take(201).ToList());
+        Assert.Single(ai.Sent);
+    }
+
     /// <summary>Answers nobody until both analysts have asked, so it passes only if they ask at the same time.</summary>
     private sealed class TogetherAi(string reply) : IAiProvider
     {

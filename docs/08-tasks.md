@@ -46,7 +46,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 33 | [Ask only about doubtful links](#33-ask-only-about-doubtful-links) | UX | High | Done |
 | 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | Done |
 | 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | Done |
-| 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | To do |
+| 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | Done |
 | 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | To do |
 | 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | To do |
 | 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | To do |
@@ -496,6 +496,11 @@ Italian. The check on PostgreSQL, MySQL and MariaDB runs on GitHub and has not r
 - A small database still takes one request.
 - Both requests can be read before they are sent, and count towards the monthly limit.
 - The extra cost is measured with 1,000 tables and written here.
+
+**Result (28 December 2026).** With more than 200 tables the names of all go first, 5,000 at most. The second request describes 200 tables: the 60 with the best score, up to 140
+the AI picked, and then the next best. Before anything is sent the page shows the names, and every table the second request could hold, since the choice is not known
+yet. **Extra cost with 1,000 tables:** one request of 24,000 to 36,000 characters, estimated at 5 to 7 cents with Opus 5.6, half of that with Sonnet 5.6 and under
+one cent with Haiku 5.5. This is worked out from the length and the list prices; no real AI service was asked.
 
 ### 37. Limit the tables of each topic
 

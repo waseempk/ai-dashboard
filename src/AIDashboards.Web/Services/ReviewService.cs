@@ -19,7 +19,13 @@ public sealed record ProposedCard(int Id, CardDefinition Definition, CardReview 
 public sealed record CardPreview(string Rule, List<string> Conditions, CardResult Result, DetailRows Rows, CardDefinition Definition);
 
 /// <summary><see cref="Names"/> lists, one column per line, the status names that can be sent.</summary>
-public sealed record SuggestScreen(AiRequest Cards, AiRequest? Selection, int Candidates, List<string> Names);
+public sealed record SuggestScreen(AiRequest Cards, List<string> Names);
+
+/// <summary>What identifying the system sends.</summary>
+/// <param name="Names">With many tables, their names go first and the AI picks. Null when there are few.</param>
+/// <param name="Columns">With many tables, everything the second request can hold. It describes at most
+/// <see cref="CardSuggester.SelectionCandidates"/> of these.</param>
+public sealed record UnderstandScreen(AiRequest? Names, AiRequest Columns);
 
 /// <summary>Everything between asking the AI and a card reaching the dashboard.</summary>
 public sealed class ReviewService(
@@ -104,11 +110,8 @@ public sealed class ReviewService(
             };
         await using var db = await factory.CreateDbContextAsync(cancel);
         var remembered = await AnswersAsync(db, work.Connection.Id);
-        var candidates = work.Analysis.Tables.Count(t => t.LeftOut is null);
         return new SuggestScreen(
             CardSuggester.CardsRequest(work.Payload(), remembered, ownerText, business, checklist),
-            candidates > TableRanker.MaximumChosen ? CardSuggester.SelectionRequest(work.Structure, work.Analysis.Tables).Request : null,
-            candidates,
             (work.Values ?? [])
                 .DistinctBy(v => string.Join("|", v.Value.Select(x => x.Label ?? x.Value).Order()))
                 .Select(v => $"{v.Key.Item1}.{v.Key.Item2}: {string.Join(", ", v.Value.Select(x => x.Label ?? x.Value))}")
@@ -122,28 +125,12 @@ public sealed class ReviewService(
         return (new CardSuggester(work.Database, ai.Recorded(provider, work.Connection.Id)), work);
     }
 
-    /// <summary>For databases with many tables: the AI picks which to use.</summary>
-    public async Task SelectTablesAsync(CancellationToken cancel)
-    {
-        await current.RequireAsync(UserRole.Admin);
-        var (suggester, work) = await SuggesterAsync(cancel);
-        var picked = (await suggester.SelectTablesAsync(work.Structure, work.Analysis.Tables, cancel)).ToHashSet();
-        foreach (var table in work.Analysis.Tables.Where(t => t.LeftOut is null && t.ChosenByUser is null))
-            table.Chosen = picked.Contains(table.Name);
-
-        await using var db = await factory.CreateDbContextAsync(cancel);
-        var snapshot = await db.Snapshots.Where(s => s.ConnectionId == work.Connection.Id)
-            .OrderByDescending(s => s.Id).FirstAsync(cancel);
-        var saved = JsonSerializer.Deserialize<AnalysisResult>(snapshot.SchemaJson)!;
-        snapshot.SchemaJson = JsonSerializer.Serialize(work.Analysis with { Links = saved.Links });
-        await db.SaveChangesAsync(cancel);
-    }
-
     /// <summary>What identifying the system would send: table and column names. Nothing is sent by this method.</summary>
-    public async Task<AiRequest> PrepareUnderstandAsync(CancellationToken cancel = default)
+    public async Task<UnderstandScreen> PrepareUnderstandAsync(CancellationToken cancel = default)
     {
         var work = await OpenAsync(cancel);
-        return CardSuggester.UnderstandRequest(work.Structure, work.Analysis.Tables).Request;
+        return new UnderstandScreen(CardSuggester.NamesRequest(work.Analysis.Tables)?.Request,
+            CardSuggester.UnderstandRequest(work.Structure, work.Analysis.Tables).Request);
     }
 
     public async Task<BusinessProfile> UnderstandAsync(CancellationToken cancel)

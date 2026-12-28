@@ -105,16 +105,23 @@ else
             }
             @if (_understand is not null && _screen is not null)
             {
+                @if (_understand.Names is { } names)
+                {
+                    <details>
+                        <summary>See what is sent first: the names of your tables</summary>
+                        <SentData Message="@names.User" />
+                    </details>
+                }
                 <details>
-                    <summary>See what is sent first, to identify your system</summary>
-                    <SentData Message="@_understand.User" />
+                    <summary>@(_understand.Names is null ? "See what is sent first, to identify your system" : ColumnsLabel)</summary>
+                    <SentData Message="@_understand.Columns.User" />
                 </details>
                 <details>
                     <summary>See what is sent next, to propose cards (only for the tables it finds useful)</summary>
                     <SentData Message="@_screen.Cards.User" />
                 </details>
             }
-            <p class="muted">Four AI requests, sometimes a few more to correct a card. No rows are sent.</p>
+            <p class="muted">@(_understand?.Names is null ? "Four" : "Five") AI requests, sometimes a few more to correct a card. No rows are sent.</p>
             <div class="actions">
                 @if (_screen is { Names.Count: > 0 })
                 {
@@ -138,9 +145,20 @@ else
                 <p>The AI reads the table and column names and says what it thinks. No rows are sent.</p>
                 @if (_understand is not null)
                 {
+                    @if (_understand.Names is { } names)
+                    {
+                        <p>
+                            This database has many tables, so it takes two AI requests: first the names of all tables, then the
+                            columns of the ones the AI picks.
+                        </p>
+                        <details>
+                            <summary>See the table names that are sent first</summary>
+                            <SentData Message="@names.User" />
+                        </details>
+                    }
                     <details>
-                        <summary>See the table and column names that are sent</summary>
-                        <SentData Message="@_understand.User" />
+                        <summary>@(_understand.Names is null ? "See the table and column names that are sent" : ColumnsLabel)</summary>
+                        <SentData Message="@_understand.Columns.User" />
                     </details>
                 }
                 <div class="actions">
@@ -277,8 +295,11 @@ else
 @code {
     private static readonly string[] Names = ["Your system", "What you track", "What to show"];
 
+    private static readonly string ColumnsLabel =
+        $"See what can be sent next: the columns of at most {CardSuggester.SelectionCandidates} of these tables";
+
     private BusinessProfile? _profile;
-    private AiRequest? _understand;
+    private UnderstandScreen? _understand;
     private SuggestScreen? _screen;
     private DatabaseStructure? _structure;
     private List<BusinessGoal> _goals = [];
