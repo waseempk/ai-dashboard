@@ -148,6 +148,8 @@ A hostile name can at worst cause a poor suggestion, which the user sees before 
 
 - Listens on `localhost` by default.
 - Password required, with a delay after failed tries.
+- A lost administrator password is reset with a command on the computer itself, never on a web page. Anyone who can write
+  to the data folder can do it. Once installed, that is the service and administrators of the computer.
 - Network access is an explicit setting and requires HTTPS.
 - Allowed host names are listed, to stop DNS rebinding.
 - Database connections are encrypted by default, with certificate checking.
