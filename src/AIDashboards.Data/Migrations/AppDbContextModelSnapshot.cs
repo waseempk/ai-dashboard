@@ -343,6 +343,12 @@ namespace AIDashboards.Data.Migrations
                     b.Property<int>("RefreshMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("RightsCheckedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ServerAdministrator")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("TimeZone")
                         .IsRequired()
                         .HasColumnType("TEXT");

@@ -50,7 +50,12 @@ public sealed class Connection
     public int FinancialYearStartMonth { get; set; } = 1;
     /// <summary>The business time zone, used to decide what "today" is. Empty means this computer's.</summary>
     public string TimeZone { get; set; } = "";
+    /// <summary>The login can change data. Without this it can only read.</summary>
     public bool CanWrite { get; set; }
+    /// <summary>The login can do anything on the whole server.</summary>
+    public bool ServerAdministrator { get; set; }
+    /// <summary>When the server was last asked what the login may do.</summary>
+    public DateTime? RightsCheckedUtc { get; set; }
     /// <summary>How often cards refresh on their own. Zero means only when asked.</summary>
     public int RefreshMinutes { get; set; }
     /// <summary>Card ideas that were not shown, with the reason.</summary>

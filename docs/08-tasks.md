@@ -21,7 +21,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 11 | [Access per database](#11-access-per-database) | Security | Medium | Done |
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | Done |
 | 13 | [Audit log](#13-audit-log) | Security | Medium | Done |
-| 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
+| 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | Done |
 | 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
 | 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | To do |
@@ -244,6 +244,10 @@ user name that does not exist is not written down, because people type passwords
 - A server administrator login needs a typed confirmation, not only a tick box.
 - The dashboard keeps reminding administrators while such a login is in use.
 - The rights are checked again from time to time, not only when connecting.
+
+**Result (28 December 2026).** Saving a server administrator's login needs the name of the database typed, and the service refuses it
+otherwise. Administrators see a reminder on the dashboard, which cannot be closed, for any login that can write. The app asks
+each server again once a day and puts a change in the audit log. A built-in reader role on SQL Server now counts as read only.
 
 ### 15. Monthly AI spending limit
 

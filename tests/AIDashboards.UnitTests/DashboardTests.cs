@@ -61,7 +61,7 @@ public sealed class DashboardServiceTests
             await using var db = CreateDbContext();
             await AppDatabase.UpgradeAsync(db);
             await Accounts.CreateFirstAsync("admin", "a-test-password");
-            await Connections.SaveAsync("sqlserver", Database.Settings(), false, "", 1);
+            await Connections.SaveAsync("sqlserver", Database.Settings(), LoginRights.ReadOnly, "", 1);
             await Connections.AnalyseAsync(null, new Progress<AIDashboards.Db.AnalysisProgress>(), default);
         }
 
@@ -303,6 +303,50 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task A_login_that_can_do_anything_is_confirmed_by_typing_and_checked_again()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var database = await app.Connections.CurrentAsync();
+        Assert.Equal(LoginRights.ReadOnly, database!.Rights);
+        var settings = app.Database.Settings();
+        foreach (var typed in new[] { null, "", "yes" })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                app.Connections.SaveAsync("sqlserver", settings, LoginRights.Administrator, "", 1, typed));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                app.Connections.UpdateAsync(database.Id, settings, LoginRights.Administrator, "", 1, typed));
+        }
+        await app.Connections.UpdateAsync(database.Id, settings, LoginRights.Administrator, "", 1, $" {settings.Database.ToUpperInvariant()} ");
+        Assert.Equal(LoginRights.Administrator, (await app.Connections.CurrentAsync())!.Rights);
+
+        // Saved as read only, while the tests really sign in as an administrator of the test server.
+        await app.Connections.UpdateAsync(database.Id, settings, LoginRights.ReadOnly, "", 1);
+        await app.Connections.RecheckRightsAsync(DateTime.UtcNow.AddHours(23));
+        Assert.Equal(LoginRights.ReadOnly, (await app.Connections.CurrentAsync())!.Rights);
+        await app.Connections.RecheckRightsAsync(DateTime.UtcNow.AddHours(25));
+        Assert.Equal(LoginRights.Administrator, (await app.Connections.CurrentAsync())!.Rights);
+        var said = (await new AuditService(app, app).ListAsync(AuditKind.Databases)).Entries[0];
+        Assert.Equal(("The app", $"Found that the login of {settings.Database} now is a server administrator"), (said.Who, said.What));
+
+        // A server that does not answer keeps what was known.
+        await app.Connections.UpdateAsync(database.Id, settings with { Server = "127.0.0.1", Port = 1 }, LoginRights.CanWrite, "", 1);
+        await app.Connections.RecheckRightsAsync(DateTime.UtcNow.AddHours(25));
+        Assert.Equal(LoginRights.CanWrite, (await app.Connections.CurrentAsync())!.Rights);
+    }
+
+    [Fact]
+    public void A_built_in_reader_role_counts_as_read_only()
+    {
+        static LoginRights Of(params string[] reasons) => ConnectionService.RightsOf(new AIDashboards.Db.WriteCheckResult(reasons));
+        Assert.Equal(LoginRights.ReadOnly, Of());
+        Assert.Equal(LoginRights.ReadOnly, Of("Schema db_datareader: CONTROL"));
+        Assert.Equal(LoginRights.CanWrite, Of("Schema db_datareader: CONTROL", "Schema dbo: INSERT"));
+        Assert.Equal(LoginRights.CanWrite, Of(AIDashboards.Db.WriteCheckResult.Unchecked));
+        Assert.Equal(LoginRights.Administrator, Of(AIDashboards.Db.WriteCheckResult.Administrator));
+    }
+
+    [SqlServerFact]
     public async Task An_upgrade_keeps_the_databases_people_could_use()
     {
         using var app = new App();
@@ -331,7 +375,7 @@ public sealed class DashboardServiceTests
         var id = await app.ProposeAsync("Orders waiting");
         await app.Reviews.ConfirmAsync(id);
         using var other = new SqlServerDatabase(withSample: false);
-        await app.Connections.SaveAsync("sqlserver", other.Settings(), false, "", 1);
+        await app.Connections.SaveAsync("sqlserver", other.Settings(), LoginRights.ReadOnly, "", 1);
 
         Assert.Equal(2, (await app.Connections.ListAsync()).Count);
         Assert.Null(await app.Connections.LatestAnalysisAsync());
@@ -377,8 +421,8 @@ public sealed class DashboardServiceTests
         {
             var typed = app.Database.Settings(login);
             Assert.Null(await app.Connections.CompleteAsync(id, typed));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => app.Connections.UpdateAsync(id, typed, false, "", 1));
-            await app.Connections.UpdateAsync(id, typed with { Password = password }, false, "", 4);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => app.Connections.UpdateAsync(id, typed, LoginRights.ReadOnly, "", 1));
+            await app.Connections.UpdateAsync(id, typed with { Password = password }, LoginRights.ReadOnly, "", 4);
 
             var edit = await app.Connections.EditAsync(id);
             Assert.Equal((login, null, true, 4), (edit.Settings!.User, edit.Settings.Password, edit.HasPassword, edit.YearStartMonth));
@@ -389,14 +433,14 @@ public sealed class DashboardServiceTests
             app.Database.Sql($"ALTER LOGIN [{login}] WITH PASSWORD = '{changed}'");
             await app.Dashboard.RefreshAsync();
             Assert.Equal(ResultStatus.Failed, (await app.CardAsync(card)).Status);
-            await app.Connections.UpdateAsync(id, typed with { Password = changed }, false, "", 4);
+            await app.Connections.UpdateAsync(id, typed with { Password = changed }, LoginRights.ReadOnly, "", 4);
             await app.Dashboard.RefreshAsync();
             var shown = await app.CardAsync(card);
             Assert.Equal((ResultStatus.Ok, 15L), (shown.Status, shown.Result!.ItemCount));
             Assert.True(await app.Connections.SharesValuesAsync());
 
             // Another database keeps the card, shows no number for it and asks again before sending names.
-            await app.Connections.UpdateAsync(id, app.Database.Settings() with { Database = "tempdb" }, true, "", 4);
+            await app.Connections.UpdateAsync(id, app.Database.Settings() with { Database = "tempdb" }, LoginRights.CanWrite, "", 4);
             await app.Dashboard.RefreshAsync();
             Assert.Equal((ResultStatus.NeedsFix, null), ((await app.CardAsync(card)).Status, (await app.CardAsync(card)).Result));
             Assert.Null(await app.Connections.SharesValuesAsync());
@@ -405,7 +449,7 @@ public sealed class DashboardServiceTests
             app.Signed = new Me(1, "editor", UserRole.Editor);
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.EditAsync(id));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.CompleteAsync(id, typed));
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.UpdateAsync(id, typed, false, "", 1));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.UpdateAsync(id, typed, LoginRights.ReadOnly, "", 1));
         }
         finally
         {
@@ -524,7 +568,7 @@ public sealed class DashboardServiceTests
         await app.StartAsync();
         var good = await app.ProposeAsync("Good");
         await app.Reviews.ConfirmAsync(good);
-        await app.Connections.SaveAsync("sqlserver", new AIDashboards.Db.ServerSettings("127.0.0.1", "Gone", "a", "b", true, 1), false, "", 1);
+        await app.Connections.SaveAsync("sqlserver", new AIDashboards.Db.ServerSettings("127.0.0.1", "Gone", "a", "b", true, 1), LoginRights.ReadOnly, "", 1);
         int gone, unreadable;
         await using (var db = app.CreateDbContext())
         {

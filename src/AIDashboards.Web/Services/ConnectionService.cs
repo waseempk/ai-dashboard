@@ -8,7 +8,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AIDashboards.Web.Services;
 
-public sealed record ConnectionInfo(int Id, string Name, string DbType, bool CanWrite);
+public enum LoginRights { ReadOnly, CanWrite, Administrator }
+
+public sealed record ConnectionInfo(int Id, string Name, string DbType, LoginRights Rights)
+{
+    public bool CanWrite => Rights != LoginRights.ReadOnly;
+}
 
 /// <summary>A saved connection as its form shows it. The password is never part of it.</summary>
 /// <param name="Settings">Null when the saved details cannot be opened, as after a move to another computer.</param>
@@ -28,7 +33,71 @@ public sealed class ConnectionService(
         await using var db = await factory.CreateDbContextAsync();
         var allowed = Access.Databases(db, me);
         return await db.Connections.AsNoTracking().Where(c => allowed.Contains(c.Id)).OrderBy(c => c.Id)
-            .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.CanWrite)).ToListAsync();
+            .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.ServerAdministrator ? LoginRights.Administrator
+                : c.CanWrite ? LoginRights.CanWrite : LoginRights.ReadOnly)).ToListAsync();
+    }
+
+    /// <summary>A built-in reader role on SQL Server counts as reading: it cannot change any table.</summary>
+    public static LoginRights RightsOf(WriteCheckResult check) => check.IsAdministrator ? LoginRights.Administrator
+        : check.CanWrite && !check.OnlyBuiltInRoleSchemas ? LoginRights.CanWrite : LoginRights.ReadOnly;
+
+    /// <summary>What has to be typed before a server administrator's login is used: the name of the database.</summary>
+    public static bool Confirmed(LoginRights rights, ServerSettings settings, string? typed) =>
+        rights != LoginRights.Administrator || settings.Database.Equals(typed?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static void Require(LoginRights rights, ServerSettings settings, string? typed)
+    {
+        if (!Confirmed(rights, settings, typed))
+            throw new InvalidOperationException("This login is a server administrator. Type the name of the database to use it anyway.");
+    }
+
+    private static void SetRights(Connection connection, LoginRights rights) =>
+        (connection.CanWrite, connection.ServerAdministrator, connection.RightsCheckedUtc) =
+        (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator, DateTime.UtcNow);
+
+    private static string Describe(LoginRights rights) => rights switch
+    {
+        LoginRights.Administrator => "is a server administrator",
+        LoginRights.CanWrite => "can change data",
+        _ => "can only read",
+    };
+
+    private static readonly TimeSpan RightsAge = TimeSpan.FromDays(1), CheckLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// For the timer: asks each server again what the login may do, once a day, because somebody can give it more rights
+    /// later. A server that does not answer is asked again the next time.
+    /// </summary>
+    public async Task RecheckRightsAsync(DateTime nowUtc, CancellationToken cancel = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        var before = nowUtc - RightsAge;
+        var due = await db.Connections.AsNoTracking()
+            .Where(c => c.DbType != "sqlite" && (c.RightsCheckedUtc == null || c.RightsCheckedUtc < before)).ToListAsync(cancel);
+        var found = await Task.WhenAll(due.Select(async connection =>
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(CheckLimit);
+            try
+            {
+                return (connection, Check: (WriteCheckResult?)await Provider(connection).CheckWriteAsync(limit.Token));
+            }
+            catch (Exception) when (!cancel.IsCancellationRequested)
+            {
+                return (connection, Check: (WriteCheckResult?)null);
+            }
+        }));
+        foreach (var (asked, check) in found)
+        {
+            // Edited meanwhile: what was found belongs to the old login.
+            if (check is null || await db.Connections.SingleOrDefaultAsync(
+                    c => c.Id == asked.Id && c.ProtectedSettings == asked.ProtectedSettings, cancel) is not { } connection) continue;
+            var rights = RightsOf(check);
+            if ((connection.CanWrite, connection.ServerAdministrator) != (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator))
+                Audit.Add(db, new Me(0, "The app", UserRole.Viewer), AuditKind.Databases, $"Found that the login of {connection.Name} now {Describe(rights)}");
+            SetRights(connection, rights);
+        }
+        await db.SaveChangesAsync(cancel);
     }
 
     /// <summary>The database the signed-in person is working with: their choice, or the first.</summary>
@@ -74,9 +143,11 @@ public sealed class ConnectionService(
     }
 
     /// <summary>Saves a tested connection beside the others. The sample business makes way for real data.</summary>
-    public async Task SaveAsync(string dbType, ServerSettings settings, bool canWrite, string timeZone, int yearStartMonth)
+    /// <param name="typed">What the administrator typed to accept a login that can do anything.</param>
+    public async Task SaveAsync(string dbType, ServerSettings settings, LoginRights rights, string timeZone, int yearStartMonth, string? typed = null)
     {
         var me = await current.RequireAsync(UserRole.Admin);
+        Require(rights, settings, typed);
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
         foreach (var sample in await db.Connections.Where(c => c.DbType == "sqlite").Select(c => c.Id).ToListAsync())
@@ -89,13 +160,13 @@ public sealed class ConnectionService(
             Name = name,
             DbType = DatabaseKinds.Get(dbType).Id,
             ProtectedSettings = _protector.Protect(JsonSerializer.Serialize(settings)),
-            CanWrite = canWrite,
             TimeZone = timeZone,
             FinancialYearStartMonth = yearStartMonth,
             RefreshMinutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(),
         };
+        SetRights(connection, rights);
         db.Connections.Add(connection);
-        Audit.Add(db, me, AuditKind.Databases, $"Added {name}, with a login that can {(canWrite ? "write" : "only read")}");
+        Audit.Add(db, me, AuditKind.Databases, $"Added {name}, with a login that {Describe(rights)}");
         await db.SaveChangesAsync();
         await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connection.Id));
         await transaction.CommitAsync();
@@ -151,9 +222,11 @@ public sealed class ConnectionService(
         a.Server.Equals(b.Server, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Changes a connection to tested details. Its cards, links, answers and sharing stay.</summary>
-    public async Task UpdateAsync(int connectionId, ServerSettings typed, bool canWrite, string timeZone, int yearStartMonth)
+    public async Task UpdateAsync(int connectionId, ServerSettings typed, LoginRights rights, string timeZone, int yearStartMonth,
+        string? confirmation = null)
     {
         var me = await current.RequireAsync(UserRole.Admin);
+        Require(rights, typed, confirmation);
         await using var db = await factory.CreateDbContextAsync();
         var connection = await EditableAsync(db, connectionId);
         var saved = Saved(connection);
@@ -172,13 +245,14 @@ public sealed class ConnectionService(
             ("server or database", saved is null || !SamePlace(settings, saved)), ("login", settings.User != saved?.User),
             ("password", settings.Password != saved?.Password),
             ("certificate check", settings.TrustServerCertificate != saved?.TrustServerCertificate),
-            ("rights of the login", canWrite != connection.CanWrite),
+            ($"rights, the login {Describe(rights)}", (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator) != (connection.CanWrite, connection.ServerAdministrator)),
             ("time zone or year start", (timeZone, yearStartMonth) != (connection.TimeZone, connection.FinancialYearStartMonth)),
         ];
         var changed = string.Join(", ", parts.Where(p => p.Changed).Select(p => p.Part));
         Audit.Add(db, me, AuditKind.Databases,
             $"Edited {was}{(was == connection.Name ? "" : $", now {connection.Name}")}: {(changed.Length > 0 ? changed : "nothing changed")}");
-        (connection.CanWrite, connection.TimeZone, connection.FinancialYearStartMonth) = (canWrite, timeZone, yearStartMonth);
+        SetRights(connection, rights);
+        (connection.TimeZone, connection.FinancialYearStartMonth) = (timeZone, yearStartMonth);
         await db.SaveChangesAsync();
     }
 

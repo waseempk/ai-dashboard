@@ -14,7 +14,7 @@ public sealed class RefreshTimer(
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         DateTime? attempted = null;
-        DateTime cleaned = default;
+        DateTime cleaned = default, asked = default;
         do
         {
             try
@@ -24,6 +24,12 @@ public sealed class RefreshTimer(
                 {
                     await Audit.CleanAsync(db, DateTime.UtcNow, stopping);
                     cleaned = DateTime.UtcNow.Date;
+                }
+                if (DateTime.UtcNow - asked >= TimeSpan.FromHours(1))
+                {
+                    asked = DateTime.UtcNow;
+                    using var checking = scopes.CreateScope();
+                    await checking.ServiceProvider.GetRequiredService<ConnectionService>().RecheckRightsAsync(asked, stopping);
                 }
                 var minutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(stopping);
                 var last = await DashboardService.OldestRefreshAsync(db, stopping);

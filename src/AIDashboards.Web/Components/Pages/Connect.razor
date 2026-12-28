@@ -30,7 +30,7 @@
                     <tr @key="database.Id">
                         <td>@database.Name</td>
                         <td>@(sample ? "Sample data" : DatabaseKinds.Get(database.DbType).Name)</td>
-                        <td>@(database.CanWrite ? "Can write" : "Read only")</td>
+                        <td>@(database.Rights switch { LoginRights.Administrator => "Server administrator", LoginRights.CanWrite => "Can write", _ => "Read only" })</td>
                         <td>
                             @if (_removing == database.Id)
                             {
@@ -137,7 +137,16 @@
                         <MudSelectItem T="int" Value="value">@CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(value)</MudSelectItem>
                     }
                 </MudSelect>
-                @if (NeedsConsent)
+                @if (Rights == LoginRights.Administrator)
+                {
+                    <MudAlert Severity="Severity.Error" Class="mt-3">
+                        This login can change or delete everything on the server, not only in this database. A read-only login is
+                        a few minutes' work with the script beside this. To use it anyway, type the name of the database.
+                    </MudAlert>
+                    <MudTextField @bind-Value="_typed" Label="@($"Type {_tested!.Database}")" Immediate="true" autocomplete="off"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" />
+                }
+                else if (Rights == LoginRights.CanWrite)
                 {
                     <MudCheckBox @bind-Value="_accept" Label="This login can change data. Continue anyway." Color="Color.Warning" />
                 }
@@ -154,7 +163,7 @@
                 }
                 <div class="actions">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync"
-                               Disabled="@(_busy || (NeedsConsent && !_accept))">
+                               Disabled="@(_busy || !Consented)">
                         @(_editing is null ? "Save and study the database" : "Save changes")
                     </MudButton>
                 </div>
@@ -306,13 +315,22 @@
     // Changing any field after the test means testing again.
     private bool Tested => _result is not null && _tested == Typed;
 
-    private bool NeedsConsent => _result is { CanWrite: true, OnlyBuiltInRoleSchemas: false };
+    private string? _typed;
+
+    private LoginRights Rights => _result is null ? LoginRights.ReadOnly : ConnectionService.RightsOf(_result);
+
+    private bool Consented => Rights switch
+    {
+        LoginRights.Administrator => ConnectionService.Confirmed(Rights, _tested!, _typed),
+        LoginRights.CanWrite => _accept,
+        _ => true,
+    };
 
     private async Task TestAsync()
     {
         _error = null;
         _result = null;
-        _accept = false;
+        (_accept, _typed) = (false, null);
         var settings = Typed;
         if (settings.Server.Length == 0 || settings.Database.Length == 0)
         {
@@ -350,13 +368,13 @@
 
     private async Task SaveAsync()
     {
-        if (!Tested || _busy) return;
+        if (!Tested || _busy || !Consented) return;
         if (_editing is { } editing)
         {
             _busy = true;
             try
             {
-                await Connections.UpdateAsync(editing.Id, _tested!, _result!.CanWrite, _timeZone, _yearStart);
+                await Connections.UpdateAsync(editing.Id, _tested!, Rights, _timeZone, _yearStart, _typed);
                 var moved = Moved;
                 // The old values came from the old details.
                 await Dashboard.RefreshAsync();
@@ -375,7 +393,7 @@
             _all = await Connections.ListAsync();
             return;
         }
-        await Connections.SaveAsync(_kind, _tested!, _result!.CanWrite, _timeZone, _yearStart);
+        await Connections.SaveAsync(_kind, _tested!, Rights, _timeZone, _yearStart, _typed);
         Navigation.NavigateTo("/analyse");
     }
 }

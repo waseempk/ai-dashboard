@@ -10,6 +10,15 @@
 
 <PageTitle>What needs attention</PageTitle>
 
+@* Not closable: it stays until the login is replaced. *@
+@foreach (var database in _risky)
+{
+    <MudAlert Severity="@(database.Rights == LoginRights.Administrator ? Severity.Error : Severity.Warning)" Dense="true" Class="mb-3">
+        The login for @database.Name @(database.Rights == LoginRights.Administrator ? "is a server administrator, so it can change or delete anything on that server"
+            : "can change your data"). The app only reads. <a href="/connect">Change to a read-only login</a>
+    </MudAlert>
+}
+
 @if (_cards is null)
 {
     <MudProgressCircular Indeterminate="true" Color="Color.Primary" aria-label="Loading" />
@@ -39,10 +48,6 @@ else if (_cards.Count == 0 && _connection is { DbType: not "sqlite" } connected)
 {
     <section class="panel empty">
         <h1>@connected.Name is connected</h1>
-        @if (connected.CanWrite)
-        {
-            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">This login can change your data. A read-only login is much safer.</MudAlert>
-        }
         <p>The AI can suggest cards from the names of your tables and columns. Nothing appears here until you confirm it.</p>
         <div class="actions">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suggest">Set up my cards</MudButton>
@@ -461,6 +466,7 @@ else
     }
 
     private ConnectionInfo? _connection;
+    private List<ConnectionInfo> _risky = [];
     private Me? _me;
 
     private static string Origin(DashboardCard card) => string.Join(" · ", new[]
@@ -475,6 +481,7 @@ else
     {
         _me = await Current.GetAsync();
         _connection = await Connections.CurrentAsync();
+        if (_me.IsAdmin) _risky = (await Connections.ListAsync()).Where(c => c.CanWrite).ToList();
         _cards = await Dashboard.LoadAsync(_range);
         _sections = await Dashboard.SectionsAsync();
         _minutes = await Dashboard.RefreshMinutesAsync();
