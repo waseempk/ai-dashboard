@@ -30,7 +30,29 @@ jobs:
       - name: Restore the locked packages, and stop on a known vulnerability
         run: dotnet restore AIDashboards.slnx
       - run: dotnet build AIDashboards.slnx --no-restore
-      - run: sqllocaldb create AIDashboardsTest -s
+      # LocalDB sometimes fails to start on GitHub's computers, and the command does not stop the job then.
+      - name: Start SQL Server and connect to it
+        shell: pwsh
+        run: |
+          $name = 'AIDashboardsTest'
+          foreach ($try in 1..4) {
+            sqllocaldb create $name -s
+            try {
+              $connection = [System.Data.SqlClient.SqlConnection]::new("Server=(localdb)\$name;Integrated Security=true;Pooling=false;Connect Timeout=30")
+              $connection.Open()
+              $connection.Close()
+              "SQL Server answers, at try $try."
+              exit 0
+            } catch {
+              "::warning::Try ${try}: SQL Server did not start. $($_.Exception.InnerException.Message)"
+              Get-Content "$env:LOCALAPPDATA\Microsoft\Microsoft SQL Server Local DB\Instances\$name\error.log" -Tail 25 -ErrorAction Ignore
+              sqllocaldb stop $name -k
+              sqllocaldb delete $name
+              Start-Sleep 5
+            }
+          }
+          "::error::SQL Server did not start, so no test was run."
+          exit 1
       # With the dots, or SqlServerCardTests would match too and go to the job that has no SQL Server.
       - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName!~.ServerCardTests."
 
