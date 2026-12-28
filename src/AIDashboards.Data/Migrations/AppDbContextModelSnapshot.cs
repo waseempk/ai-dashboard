@@ -217,6 +217,9 @@ namespace AIDashboards.Data.Migrations
                     b.Property<int>("ConnectionId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("DraftReviewJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("KnownValuesJson")
                         .HasColumnType("TEXT");
 

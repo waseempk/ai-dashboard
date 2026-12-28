@@ -32,6 +32,8 @@ public sealed record DashboardCard(
     public bool HasRows { get; init; } = true;
     /// <summary>The database it reads, named only when there is more than one.</summary>
     public string Database { get; init; } = "";
+    /// <summary>Its owner has a new version open that is not approved yet. Only they are told.</summary>
+    public bool Editing { get; init; }
     public string DbType { get; init; } = "";
 }
 
@@ -322,7 +324,7 @@ public sealed class DashboardService(
             var cards = await Live(db).Include(c => c.Versions).Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, cancel);
             foreach (var (cardId, version, row, state) in readings)
             {
-                // Changed, taken back or removed while it was read: the number belongs to a rule that is gone.
+                // Changed or removed while it was read: the number belongs to a rule that is gone.
                 if (!cards.TryGetValue(cardId, out var card) || Latest(card).Id != version) continue;
                 card.State = state;
                 if (row.TimedOut && await db.Results.Where(r => r.CardId == cardId).OrderByDescending(r => r.Id)
@@ -346,7 +348,7 @@ public sealed class DashboardService(
         var places = await db.CardPlaces.AsNoTracking().Where(p => p.UserId == me.Id).ToDictionaryAsync(p => p.CardId, cancel);
         var mine = places.Keys.ToList();
         var allowed = Access.Databases(db, me);
-        // A card its owner took back to edit is off every dashboard until it is approved again.
+        // Only what was approved. While its owner edits a card, everybody still sees the approved version.
         var cards = await db.Cards.AsNoTracking().Include(c => c.Versions)
             .Where(c => mine.Contains(c.Id) && c.State != CardState.Removed && c.State != CardState.Proposed &&
                         (c.OwnerId != me.Id || allowed.Contains(c.ConnectionId)) &&
@@ -360,7 +362,7 @@ public sealed class DashboardService(
         {
             var latest = await db.Results.AsNoTracking().Where(r => r.CardId == card.Id)
                 .OrderByDescending(r => r.Id).FirstOrDefaultAsync();
-            var version = card.Versions.OrderByDescending(v => v.Id).First();
+            var version = Latest(card);
             // When the database cannot be reached, the last good value is shown with its own time.
             var shown = latest is { Status: ResultStatus.Failed }
                 ? await db.Results.AsNoTracking().Where(r => r.CardId == card.Id && r.Status == ResultStatus.Ok)
@@ -381,6 +383,7 @@ public sealed class DashboardService(
                 Conditions = Conditions(card),
                 Mine = own,
                 HasRows = hasRows,
+                Editing = own && card.DraftReviewJson is not null,
                 SharedBy = own ? "" : owners.GetValueOrDefault(card.OwnerId, ""),
                 Database = databases.Count > 1 ? database.Name : "",
                 DbType = database.DbType,
@@ -410,7 +413,7 @@ public sealed class DashboardService(
     {
         var definition = Current(card);
         // Readable names of codes are kept with the answers, which the last proposal refers to.
-        var proposal = card.Versions.Where(v => v.ConfirmedUtc == default).OrderByDescending(v => v.Id).FirstOrDefault();
+        var proposal = ProposalOf(card);
         var labels = card.ReviewJson is { } review && proposal is not null
             ? ReviewService.Labels(new ProposedCard(card.Id, CardDefinition.Parse(proposal.DefinitionJson),
                 JsonSerializer.Deserialize<CardReview>(review)!))
@@ -524,11 +527,13 @@ public sealed class DashboardService(
         {
             var card = await Access.Own(db, me).Include(c => c.Versions).SingleOrDefaultAsync(c => c.Id == cardId)
                        ?? throw new UnauthorizedAccessException("That card is not yours to change.");
+            if (card.DraftReviewJson is not null)
+                throw new InvalidOperationException("You are editing this card. Finish or cancel that first.");
             var definition = Limits.With(Current(card), key, value)
                 ?? throw new InvalidOperationException("That number cannot be used.");
 
             // The last proposal is what editing starts from, so it takes the new limit too.
-            var proposal = card.Versions.Where(v => v.ConfirmedUtc == default).OrderByDescending(v => v.Id).FirstOrDefault();
+            var proposal = ProposalOf(card);
             if (proposal is not null && Limits.With(CardDefinition.Parse(proposal.DefinitionJson), key, value) is { } edited)
                 proposal.DefinitionJson = edited.ToJson();
             var labels = card.ReviewJson is { } review && proposal is not null
@@ -819,7 +824,14 @@ public sealed class DashboardService(
         ? DateTime.Now
         : TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, timeZone));
 
-    private static CardVersion Latest(Card card) => card.Versions.OrderByDescending(v => v.Id).First();
+    /// <summary>The version in use: the last approved one, or the proposal of a card that never was.</summary>
+    private static CardVersion Latest(Card card) =>
+        card.Versions.OrderByDescending(v => v.ConfirmedUtc != default).ThenByDescending(v => v.Id).First();
+
+    /// <summary>The proposal the version in use was made from. One that is being edited now is newer.</summary>
+    private static CardVersion? ProposalOf(Card card) => Latest(card) is var used
+        ? card.Versions.Where(v => v.ConfirmedUtc == default && v.Id < used.Id).OrderByDescending(v => v.Id).FirstOrDefault()
+        : null;
 
     private static CardDefinition Current(Card card) => CardDefinition.Parse(Latest(card).DefinitionJson);
 

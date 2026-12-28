@@ -27,7 +27,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | Done |
 | 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | Done |
 | 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | Done |
-| 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
+| 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | Done |
 | 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
 | | **P2: improvements** | | | |
@@ -316,6 +316,10 @@ totals and people's sign-in passwords as hashes, which the page says.
 **Done when**
 - The last approved version stays visible and keeps refreshing during an edit.
 - Approving replaces it. Cancelling changes nothing.
+
+**Result (28 December 2026).** An edit is a separate draft. Everybody keeps seeing the approved version, which keeps refreshing, until the
+owner presses Correct. Cancelling deletes the draft; before, a changed answer stayed. Cards that were being edited during the
+upgrade come back to the dashboard. Limits cannot be changed on the dashboard while an edit is open.
 
 ### 21. Do not draw an unfinished month as a crash
 

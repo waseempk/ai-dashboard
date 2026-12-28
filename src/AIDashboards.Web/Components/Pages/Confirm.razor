@@ -187,6 +187,7 @@ else
             @if (card.WasLive)
             {
                 <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="CancelEditAsync">Cancel edit</MudButton>
+                <p class="muted">The dashboard shows the version you approved before until you press Correct. Remove takes the card away from everybody.</p>
             }
         }
         else

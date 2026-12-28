@@ -11,7 +11,7 @@ public sealed record CardReview(AiCard Original, List<Question> Questions, List<
 
 public sealed record ProposedCard(int Id, CardDefinition Definition, CardReview Review)
 {
-    /// <summary>True for a dashboard card taken back to be edited.</summary>
+    /// <summary>True for a new version of a card that is on the dashboard.</summary>
     public bool WasLive { get; init; }
 }
 
@@ -46,6 +46,21 @@ public sealed class ReviewService(
         var me = await EditorAsync();
         return await Access.Own(db, me).Include(c => c.Versions).SingleOrDefaultAsync(c => c.Id == cardId, cancel)
                ?? throw new UnauthorizedAccessException("That card is not yours to change.");
+    }
+
+    /// <summary>The same, for a card that waits for approval or is being edited. An approved one is not changed in place.</summary>
+    private async Task<Card> WaitingAsync(AppDbContext db, int cardId, CancellationToken cancel = default) =>
+        await OwnAsync(db, cardId, cancel) is var card && (card.State == CardState.Proposed || card.DraftReviewJson is not null)
+            ? card
+            : throw new InvalidOperationException("This card is not being edited. Press Edit first.");
+
+    private static string ReviewOf(Card card) => card.DraftReviewJson ?? card.ReviewJson!;
+
+    private static void SetReview(Card card, CardReview review)
+    {
+        var json = JsonSerializer.Serialize(review);
+        if (card.DraftReviewJson is null) card.ReviewJson = json;
+        else card.DraftReviewJson = json;
     }
 
     /// <summary>The database of a card, or else the one the person is working with.</summary>
@@ -189,7 +204,7 @@ public sealed class ReviewService(
         var id = (await connections.CurrentAsync())?.Id;
         await using var db = await factory.CreateDbContextAsync();
         var cards = await Access.Own(db, me).AsNoTracking().Include(c => c.Versions)
-            .Where(c => c.State == CardState.Proposed).OrderBy(c => c.Id).ToListAsync();
+            .Where(c => c.State == CardState.Proposed || c.DraftReviewJson != null).OrderBy(c => c.Id).ToListAsync();
         var leftOut = await db.Connections.AsNoTracking().Where(c => c.Id == id).Select(c => c.LeftOutJson).FirstOrDefaultAsync();
         return (cards.Select(Read).ToList(), ReadLeftOut(leftOut));
     }
@@ -200,7 +215,7 @@ public sealed class ReviewService(
 
     private static ProposedCard Read(Card card) => new(card.Id,
         CardDefinition.Parse(card.Versions.OrderByDescending(v => v.Id).First().DefinitionJson),
-        JsonSerializer.Deserialize<CardReview>(card.ReviewJson!)!)
+        JsonSerializer.Deserialize<CardReview>(ReviewOf(card))!)
     {
         WasLive = card.Versions.Any(v => v.ConfirmedUtc != default),
     };
@@ -221,8 +236,9 @@ public sealed class ReviewService(
         var work = await OpenAsync(cardId: cardId);
         var me = await EditorAsync();
         await using var db = await factory.CreateDbContextAsync();
-        var cards = await db.Cards.Include(c => c.Versions)
-            .Where(c => c.State == CardState.Proposed && c.OwnerId == me.Id && c.ConnectionId == work.Connection.Id).ToListAsync();
+        await WaitingAsync(db, cardId);
+        var cards = await Access.Own(db, me).Include(c => c.Versions)
+            .Where(c => (c.State == CardState.Proposed || c.DraftReviewJson != null) && c.ConnectionId == work.Connection.Id).ToListAsync();
         var asked = Read(cards.Single(c => c.Id == cardId)).Review.Questions.Single(q => q.Id == questionId);
         var memory = asked.Memory;
 
@@ -249,7 +265,7 @@ public sealed class ReviewService(
                 warnings = await new CardSuggester(work.Database, null!).TryRunAsync(
                     new Suggestion(proposed.Definition, proposed.Review.Questions, [], proposed.Review.Original), catalog, work.Context);
             }
-            card.ReviewJson = JsonSerializer.Serialize(proposed.Review with { Warnings = warnings });
+            SetReview(card, proposed.Review with { Warnings = warnings });
         }
         await db.SaveChangesAsync();
     }
@@ -258,13 +274,13 @@ public sealed class ReviewService(
     public async Task ChangeAnswerAsync(int cardId, string questionId)
     {
         await using var db = await factory.CreateDbContextAsync();
-        var card = await OwnAsync(db, cardId);
-        var review = JsonSerializer.Deserialize<CardReview>(card.ReviewJson!)!;
+        var card = await WaitingAsync(db, cardId);
+        var review = JsonSerializer.Deserialize<CardReview>(ReviewOf(card))!;
         var question = review.Questions.Single(q => q.Id == questionId);
         // What was picked before is ticked again, so only the wrong part needs changing.
         review.Questions[review.Questions.IndexOf(question)] =
             question with { Answer = null, ByAi = false, Suggested = question.Answer ?? question.Suggested };
-        card.ReviewJson = JsonSerializer.Serialize(review);
+        SetReview(card, review);
         await db.SaveChangesAsync();
     }
 
@@ -298,7 +314,7 @@ public sealed class ReviewService(
         var work = await OpenAsync(cardId: cardId);
         await using (var db = await factory.CreateDbContextAsync())
         {
-            var card = await OwnAsync(db, cardId);
+            var card = await WaitingAsync(db, cardId);
             var proposed = Read(card);
             if (Open(proposed) is not null) throw new InvalidOperationException("A question is still open.");
             var definition = CardMapper.Resolve(proposed.Definition, proposed.Review.Questions, await work.Database.ReadCatalogAsync());
@@ -309,6 +325,7 @@ public sealed class ReviewService(
                 ConfirmedUtc = DateTime.UtcNow,
             });
             card.State = CardState.Confirmed;
+            (card.ReviewJson, card.DraftReviewJson) = (ReviewOf(card), null);
             card.KnownValuesJson = await KnownValuesAsync(work, proposed);
             // Once the owner has ordered the cards, a new one goes last.
             var places = db.CardPlaces.Where(p => p.UserId == card.OwnerId);
@@ -334,35 +351,37 @@ public sealed class ReviewService(
     }
 
     /// <summary>
-    /// Takes a confirmed card back to the confirm screen. When a new code appeared, its questions are asked
-    /// again. The card leaves the dashboard until the owner presses Correct.
+    /// Opens a new version of an approved card on the confirm screen, or the one already open. When a new code appeared,
+    /// its questions are asked again. The approved version stays in use until the owner presses Correct.
     /// </summary>
     public async Task ReopenAsync(int cardId)
     {
         await using var db = await factory.CreateDbContextAsync();
         var card = await OwnAsync(db, cardId);
+        if (card.State == CardState.Proposed || card.DraftReviewJson is not null) return;
         // The last proposal still refers to the answers, where the confirmed version holds their values.
         var proposal = card.Versions.Where(v => v.ConfirmedUtc == default).OrderByDescending(v => v.Id).First();
         card.Versions.Add(new CardVersion { DefinitionJson = proposal.DefinitionJson });
 
+        card.DraftReviewJson = card.ReviewJson;
         if (card.State == CardState.CheckMe)
         {
             var review = JsonSerializer.Deserialize<CardReview>(card.ReviewJson!)!;
             foreach (var question in review.Questions.Where(q => q.Kind == "values")) question.Answer = null;
-            card.ReviewJson = JsonSerializer.Serialize(review);
+            SetReview(card, review);
         }
-        card.State = CardState.Proposed;
         await db.SaveChangesAsync();
     }
 
-    /// <summary>Gives up an edit: the card goes back to the dashboard as the owner last approved it.</summary>
+    /// <summary>Gives up an edit. The approved card was never changed.</summary>
     public async Task CancelEditAsync(int cardId)
     {
         await using var db = await factory.CreateDbContextAsync();
         var card = await OwnAsync(db, cardId);
+        if (card.DraftReviewJson is null) return;
         var approved = card.Versions.Where(v => v.ConfirmedUtc != default).Max(v => v.Id);
         db.RemoveRange(card.Versions.Where(v => v.Id > approved));
-        card.State = CardState.Confirmed;
+        card.DraftReviewJson = null;
         await db.SaveChangesAsync();
     }
 
@@ -387,7 +406,7 @@ public sealed class ReviewService(
     {
         var work = await OpenAsync(cardId: cardId);
         await using var db = await factory.CreateDbContextAsync();
-        var card = await OwnAsync(db, cardId);
+        var card = await WaitingAsync(db, cardId);
         var proposed = Read(card);
         var old = proposed.Definition.AgeFrom;
         var filters = proposed.Definition.Filters.Where((_, i) => !dropped.Contains(i)).ToList();
@@ -403,7 +422,7 @@ public sealed class ReviewService(
         var warnings = await new CardSuggester(work.Database, null!).TryRunAsync(
             new Suggestion(definition, proposed.Review.Questions, [], proposed.Review.Original), catalog, work.Context);
         card.Versions.Add(new CardVersion { DefinitionJson = definition.ToJson() });
-        card.ReviewJson = JsonSerializer.Serialize(proposed.Review with { Warnings = warnings });
+        SetReview(card, proposed.Review with { Warnings = warnings });
         await db.SaveChangesAsync();
     }
 
@@ -412,7 +431,7 @@ public sealed class ReviewService(
     {
         var work = await OpenAsync(cardId: cardId);
         await using var db = await factory.CreateDbContextAsync();
-        var card = await OwnAsync(db, cardId);
+        var card = await WaitingAsync(db, cardId);
         var proposed = Read(card);
         var definition = Limits.With(proposed.Definition, key, value)
             ?? throw new InvalidOperationException("That number cannot be used.");
@@ -420,7 +439,7 @@ public sealed class ReviewService(
             new Suggestion(definition, proposed.Review.Questions, [], proposed.Review.Original),
             await work.Database.ReadCatalogAsync(), work.Context);
         card.Versions.Add(new CardVersion { DefinitionJson = definition.ToJson() });
-        card.ReviewJson = JsonSerializer.Serialize(proposed.Review with { Warnings = warnings });
+        SetReview(card, proposed.Review with { Warnings = warnings });
         await db.SaveChangesAsync();
     }
 
@@ -429,13 +448,13 @@ public sealed class ReviewService(
     {
         var (suggester, work) = await SuggesterAsync(cancel, cardId);
         await using var db = await factory.CreateDbContextAsync(cancel);
-        var card = await OwnAsync(db, cardId, cancel);
+        var card = await WaitingAsync(db, cardId, cancel);
         var set = await suggester.SuggestAsync(work.Payload(), work.Analysis.Links, work.Context,
             await AnswersAsync(db, work.Connection.Id), text, Read(card).Review.Original, cancel);
         if (set.Cards.Count == 0) return false;
 
         var replacement = Proposed(work.Connection.Id, card.OwnerId, set.Cards[0]);
-        card.ReviewJson = replacement.ReviewJson;
+        SetReview(card, JsonSerializer.Deserialize<CardReview>(replacement.ReviewJson!)!);
         card.Versions.Add(replacement.Versions[0]);
         await db.SaveChangesAsync(cancel);
         return true;

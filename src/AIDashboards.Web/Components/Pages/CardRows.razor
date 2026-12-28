@@ -26,7 +26,7 @@ else
             <span class="drill-kind">@Display.Kind(card.Definition.Category)@(card.Database.Length > 0 ? $" · {card.Database}" : "")@(card.SharedBy.Length > 0 ? $" · Shared by {card.SharedBy}" : "")</span>
             <h1>@card.Definition.Title</h1>
         </div>
-        <CardActions Id="Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="@(() => Navigation.NavigateTo("/"))" />
+        <CardActions Id="Id" CanEdit="card.CanReview" Editing="card.Editing" Mine="card.Mine" Removed="@(() => Navigation.NavigateTo("/"))" />
     </header>
 
     <DateFilter Period="@Selected" From="Day(From)" To="Day(To)" Changed="SetDates" />
@@ -73,7 +73,11 @@ else
 
     <div class="rule-panel">
         <CardRule Definition="card.Definition" Conditions="card.Conditions" />
-        @if (card.Mine && _me is { CanEdit: true })
+        @if (card.Editing)
+        {
+            <p class="muted">You are editing this card. Everybody sees this version until you approve the new one.</p>
+        }
+        else if (card.Mine && _me is { CanEdit: true })
         {
             <LimitsEditor Definition="card.Definition" Changed="SetLimitAsync" Busy="_loading" />
         }

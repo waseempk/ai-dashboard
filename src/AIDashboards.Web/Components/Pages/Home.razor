@@ -547,7 +547,7 @@ else
         <a class="quiet-button mr-3" href="@CardLink(card)">@(card.HasRows ? "See the records" : "Open the card")</a>
         <button type="button" class="quiet-button" aria-expanded="@(_explain == card.Id ? "true" : "false")"
                 @onclick="() => ToggleExplain(card.Id)">How is this calculated?</button>
-        <CardActions Id="card.Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="ReloadAsync" />
+        <CardActions Id="card.Id" CanEdit="card.CanReview" Editing="card.Editing" Mine="card.Mine" Removed="ReloadAsync" />
         @if (_explain == card.Id)
         {
             <div class="explain">

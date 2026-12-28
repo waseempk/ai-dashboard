@@ -145,6 +145,11 @@ public sealed class Card
     public List<CardPlace> Places { get; set; } = [];
     /// <summary>The AI's proposal with its questions and the answers so far.</summary>
     public string? ReviewJson { get; set; }
+    /// <summary>
+    /// Set while an approved card is being edited: the same as <see cref="ReviewJson"/>, for the new version. The approved
+    /// version stays on every dashboard until this one replaces it.
+    /// </summary>
+    public string? DraftReviewJson { get; set; }
     /// <summary>The codes a status column held when the owner said what they mean.</summary>
     public string? KnownValuesJson { get; set; }
     public List<CardVersion> Versions { get; set; } = [];

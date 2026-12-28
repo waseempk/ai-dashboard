@@ -550,6 +550,69 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task An_approved_card_stays_live_while_it_is_edited()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ReopenAsync(id + 1));
+        await app.Reviews.ConfirmAsync(id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Reviews.ChangeAnswerAsync(id, "q1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Reviews.AnswerAsync(id, "q1", ["DONE"], []));
+
+        async Task SeenAsync(string status, long count, bool editing)
+        {
+            var card = await app.CardAsync(id);
+            Assert.Equal((count, editing, CardState.Confirmed), (card.Result!.ItemCount, card.Editing, card.State));
+            Assert.Equal([$"the status is \"{status}\""], card.Conditions);
+        }
+
+        // Edit is pressed twice, the answer changes, and the data moves on meanwhile.
+        await app.Reviews.ReopenAsync(id);
+        await app.Reviews.ReopenAsync(id);
+        await app.Reviews.ChangeAnswerAsync(id, "q1");
+        await app.Reviews.AnswerAsync(id, "q1", ["DONE"], []);
+        app.Database.Sql("INSERT INTO Orders VALUES (31, GETDATE(), 'NEW')");
+        await app.Dashboard.RefreshAsync();
+        await SeenAsync("NEW", 16, true);
+        Assert.Single(await app.Dashboard.ShareRowsAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Dashboard.SetLimitAsync(id, "x", 1));
+
+        // Cancelling leaves nothing of it, also not in the next edit.
+        await app.Reviews.CancelEditAsync(id);
+        await SeenAsync("NEW", 16, false);
+        Assert.Empty((await app.Reviews.PendingAsync()).Cards);
+        await app.Reviews.ReopenAsync(id);
+        Assert.Equal(["NEW"], Assert.Single((await app.Reviews.PendingAsync()).Cards).Review.Questions[0].Answer!);
+
+        // Approving replaces it.
+        await app.Reviews.AnswerAsync(id, "q1", ["DONE"], []);
+        await app.Reviews.ConfirmAsync(id);
+        await SeenAsync("DONE", 15, false);
+        Assert.Empty((await app.Reviews.PendingAsync()).Cards);
+    }
+
+    [SqlServerFact]
+    public async Task An_upgrade_brings_cards_that_were_being_edited_back()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        await app.Reviews.ReopenAsync(id);
+        var never = await app.ProposeAsync("Never approved");
+        await using (var db = app.CreateDbContext())
+        {
+            await db.GetService<IMigrator>().MigrateAsync("AiLimit");
+            // How the last version kept a card that was being edited.
+            await db.Database.ExecuteSqlAsync($"UPDATE Cards SET State = 0 WHERE Id = {id}");
+            await db.Database.MigrateAsync();
+        }
+        Assert.True(Assert.Single(await app.Dashboard.LoadAsync()).Editing);
+        Assert.Equal([(id, true), (never, false)], (await app.Reviews.PendingAsync()).Cards.Select(c => (c.Id, c.WasLive)));
+    }
+
+    [SqlServerFact]
     public async Task An_upgrade_keeps_the_databases_people_could_use()
     {
         using var app = new App();
@@ -756,11 +819,11 @@ public sealed class DashboardServiceTests
         command.ExecuteNonQuery();
         var refresh = app.Dashboard.RefreshAsync();
         await Task.Delay(500);
-        await app.Reviews.ReopenAsync(id);
+        await using var db = app.CreateDbContext();
+        db.Add(new CardVersion { CardId = id, DefinitionJson = (await app.CardAsync(id)).Definition.ToJson(), ConfirmedUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
         await refresh;
 
-        await using var db = app.CreateDbContext();
-        Assert.Equal(CardState.Proposed, (await db.Cards.SingleAsync()).State);
         Assert.Equal(1, await db.Results.CountAsync());
     }
 
@@ -886,7 +949,11 @@ public sealed class DashboardServiceTests
         await app.Reviews.ReopenAsync(id);
         var (waiting, _) = await app.Reviews.PendingAsync();
         Assert.Equal("q1", ReviewService.Open(Assert.Single(waiting))!.Id);
-        Assert.Empty(await app.Dashboard.LoadAsync());
+        // The approved card stays, still marked, until the question is answered and the new version approved.
+        Assert.Equal((CardState.CheckMe, 15L), ((await app.CardAsync(id)).State, (await app.CardAsync(id)).Result!.ItemCount));
+        await app.Reviews.AnswerAsync(id, "q1", ["NEW", "HELD"], []);
+        await app.Reviews.ConfirmAsync(id);
+        Assert.Equal((CardState.Confirmed, 16L), ((await app.CardAsync(id)).State, (await app.CardAsync(id)).Result!.ItemCount));
     }
 
     [SqlServerFact]
