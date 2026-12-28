@@ -219,6 +219,9 @@ table.grid select, table.grid input[type=password] { font: inherit; padding: .2r
 .auth input { display: block; width: 100%; box-sizing: border-box; padding: .65rem .75rem; margin-top: .35rem; border: 1px solid #b7c3c6; border-radius: 8px; font: inherit; }
 .auth button { width: 100%; margin-top: 1.5rem; padding: .7rem; border: 0; border-radius: 8px; background: var(--action); color: #fff; font: 600 1rem var(--body); cursor: pointer; }
 .auth .error { color: var(--overdue); }
+.auth details { margin-top: 1.25rem; }
+.auth summary { cursor: pointer; color: var(--action); }
+.auth pre, .help pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f1f5f4; padding: .6rem .75rem; border-radius: 8px; }
 
 @media (max-width: 900px) {
     .split, .signin { grid-template-columns: minmax(0, 1fr); }

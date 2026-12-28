@@ -20,6 +20,16 @@
         <input id="password" name="Password" type="password" autocomplete="current-password" />
         <button type="submit">Sign in</button>
     </form>
+    <details>
+        <summary>Forgot your password?</summary>
+        <p>An administrator can set a new one for you under Users.</p>
+        <p>
+            If you are the only administrator: on the computer that runs the app, open PowerShell with
+            <b>Run as administrator</b> and run
+        </p>
+        <pre><code>&amp; "C:\Program Files\AI Dashboards\AIDashboards.Web.exe" reset-password</code></pre>
+        <p>Use the folder the app was installed in. Your cards and connections are kept.</p>
+    </details>
 </div>
 
 @code {

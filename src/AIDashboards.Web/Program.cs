@@ -7,7 +7,13 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using MudBlazor.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+var resetting = args is [PasswordReset.Command, ..];
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // The command is typed in any folder, and must find the installed settings.
+    ContentRootPath = resetting ? AppContext.BaseDirectory : null,
+});
 // Does nothing unless Windows started the app as a service.
 builder.Host.UseWindowsService(o => o.ServiceName = "AIDashboards");
 
@@ -17,6 +23,7 @@ var dataDirectory = Path.GetFullPath(
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AIDashboards")
         : configured,
     builder.Environment.ContentRootPath);
+if (resetting) return await PasswordReset.RunAsync(args, dataDirectory, PasswordReset.AskHidden, Console.Out);
 Directory.CreateDirectory(dataDirectory);
 
 var keys = builder.Services.AddDataProtection()
@@ -87,3 +94,4 @@ app.MapPost("/logout", async (HttpContext context) =>
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();
+return 0;

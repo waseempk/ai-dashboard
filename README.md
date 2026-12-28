@@ -71,3 +71,11 @@ Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 The setup file is written to `artifacts/`. It installs a Windows service named `AIDashboards` that answers only on
 http://localhost:5140 and keeps its data in `C:\ProgramData\AIDashboards`. Pass `-SignTool` once there is a certificate.
+
+## Lost administrator password
+
+As an administrator of the computer. It asks for the new password and keeps everything else.
+
+    & "C:\Program Files\AI Dashboards\AIDashboards.Web.exe" reset-password
+
+For a data folder elsewhere, as in development, add `--DataDirectory <full path>`.

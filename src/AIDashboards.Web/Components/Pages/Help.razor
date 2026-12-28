@@ -84,9 +84,11 @@
     <p><b>"Not updated"</b>: the database could not be reached or was too slow. The last value is shown with its time.</p>
     <p>
         <b>Forgot your password</b>: an administrator sets a new one under Users. If the only administrator forgets
-        theirs, there is no reset: a technical person can remove the app's data folder, which also removes the
-        saved connections and cards.
+        theirs, someone with administrator rights on the computer that runs the app opens PowerShell with
+        <b>Run as administrator</b> and runs the command below, with the folder the app was installed in. It asks for a
+        new password. Cards and connections are kept. The same steps are on the sign-in page.
     </p>
+    <pre><code>&amp; "C:\Program Files\AI Dashboards\AIDashboards.Web.exe" reset-password</code></pre>
 
     <h2>Your data</h2>
     <p>

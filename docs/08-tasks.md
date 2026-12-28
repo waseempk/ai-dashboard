@@ -10,7 +10,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 1 | [Stop data values reaching the AI without permission](#1-stop-data-values-reaching-the-ai-without-permission) | Security | High | Done |
 | 2 | [Put the project under version control](#2-put-the-project-under-version-control) | Operations | High | Done |
 | 3 | [Edit a saved connection](#3-edit-a-saved-connection) | Feature | High | Done |
-| 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | To do |
+| 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | Done |
 | 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | To do |
 | 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | To do |
 | 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
@@ -102,6 +102,11 @@ connections are lost.
 - Old sign-ins of that account end. Nothing else is lost.
 - Help describes the steps.
 
+**Result (28 December 2026).** `AIDashboards.Web.exe reset-password`, with the steps on the sign-in page and in Help. It works
+while the app is running. What protects it is the data folder: once installed, only the service and administrators of the
+computer may open it. 211 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Also tried on a running
+development copy. Still to try on an installed copy, with and without administrator rights: see task 7.
+
 ### 5. Refresh only the card that changed
 
 **Problem.** Approving one card or changing one limit reads every card in every database again.
@@ -135,6 +140,7 @@ has never been run.
 **Done when**
 - Install, first sign-in, sample data, a real database, restart, upgrade and uninstall are tried and noted.
 - Upgrading keeps users, cards and connections.
+- `reset-password` works with administrator rights and is refused without them.
 - Connecting to SQL Server on the same PC works as the service account, or the app explains why not.
 
 ### 8. Try the real AI service
