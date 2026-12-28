@@ -23,6 +23,24 @@
 {
     <MudProgressLinear Indeterminate="true" aria-label="Loading" />
 }
+else if (_first is not null && Current is null && _others > 0)
+{
+    <section class="panel narrow">
+        <h2>@(_hadFirst ? "That is a start" : "The AI needs a few answers")</h2>
+        <p>
+            @(_hadFirst ? "The cards you approved are on your dashboard." : "No card could be proposed without asking you something first.")
+            @(_others == 1 ? "1 more card is waiting." : $"{_others} more cards are waiting.") Some ask a short question about your data.
+        </p>
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ShowOthersAsync">Go on with the others</MudButton>
+            @if (_hadFirst)
+            {
+                <MudButton Variant="Variant.Outlined" Href="/">See the dashboard</MudButton>
+            }
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/suggest">Tell the AI more about your business</MudButton>
+        </div>
+    </section>
+}
 else if (Current is not { } card)
 {
     <MudText Class="mb-3">
@@ -257,6 +275,11 @@ else
 
     [SupplyParameterFromQuery(Name = "card")] public int? CardId { get; set; }
     [SupplyParameterFromQuery] public bool Edit { get; set; }
+    /// <summary>After the first setup: only the cards that need no answers, then a choice to go on.</summary>
+    [SupplyParameterFromQuery] public bool First { get; set; }
+    private HashSet<int>? _first;
+    private bool _hadFirst;
+    private int _others;
 
     private ProposedCard? Current => _cards is { Count: > 0 } ? _cards[_index] : null;
 
@@ -266,6 +289,11 @@ else
         // Edit on the dashboard comes straight to that card, with the ways of changing it open.
         if (CardId is { } wanted)
             _index = Math.Max(0, (await Reviews.PendingAsync()).Cards.FindIndex(c => c.Id == wanted));
+        if (First)
+        {
+            _first = ReviewService.Confident((await Reviews.PendingAsync()).Cards).Select(c => c.Id).ToHashSet();
+            _hadFirst = _first.Count > 0;
+        }
         await DoAsync(() => Task.CompletedTask);
         if (Edit && _preview is not null) await StartFixAsync();
         StateHasChanged();
@@ -280,6 +308,12 @@ else
         {
             await action();
             (_cards, _leftOut) = await Reviews.PendingAsync();
+            if (_first is not null)
+            {
+                var all = _cards.Count;
+                _cards = _cards.Where(c => _first.Contains(c.Id)).ToList();
+                _others = all - _cards.Count;
+            }
             _index = _cards.Count == 0 ? 0 : _index % _cards.Count;
             _preview = null;
             _fixing = false;
@@ -359,7 +393,15 @@ else
 
     private Task SkipAsync()
     {
-        _index++;
+        // Among the first cards, a skipped one waits with the others.
+        if (_first is not null) _first.Remove(Current!.Id);
+        else _index++;
+        return DoAsync(() => Task.CompletedTask);
+    }
+
+    private Task ShowOthersAsync()
+    {
+        _first = null;
         return DoAsync(() => Task.CompletedTask);
     }
 

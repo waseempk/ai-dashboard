@@ -33,7 +33,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | | **P2: improvements** | | | |
 | 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | Done |
 | 24 | [Simpler menu](#24-simpler-menu) | UX | Low | Done |
-| 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | To do |
+| 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | Done |
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
 | 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
 | 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
@@ -360,6 +360,10 @@ addresses still work.
 ### 25. Shorter first setup
 
 **Done when** a new administrator sees up to three confident cards to approve before being asked for details, and can refine later.
+
+**Result (28 December 2026).** The first time, **Get my first cards** identifies the system, studies the tables and builds the cards in one go. Up to
+three cards that need no answers and have no warnings come first. Then the app says how many others wait and offers to go
+on, to see the dashboard, or to tell the AI more. What is sent can be read before, and the step-by-step way is still there.
 
 ### 26. Clearer wording and sign-in return
 

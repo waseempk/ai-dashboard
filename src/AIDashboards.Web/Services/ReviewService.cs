@@ -209,6 +209,12 @@ public sealed class ReviewService(
         return (cards.Select(Read).ToList(), ReadLeftOut(leftOut));
     }
 
+    public const int MostFirst = 3;
+
+    /// <summary>New cards that can be approved as they are: nothing to answer and nothing to warn about.</summary>
+    public static List<ProposedCard> Confident(IEnumerable<ProposedCard> cards) =>
+        cards.Where(c => !c.WasLive && Open(c) is null && c.Review.Warnings.Count == 0).Take(MostFirst).ToList();
+
     // Empty on a connection saved before ideas were kept.
     private static List<LeftOut> ReadLeftOut(string? json) =>
         string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<LeftOut>>(json)!;

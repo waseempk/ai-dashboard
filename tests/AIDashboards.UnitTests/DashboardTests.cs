@@ -612,6 +612,17 @@ public sealed class DashboardServiceTests
         Assert.Equal([(id, true), (never, false)], (await app.Reviews.PendingAsync()).Cards.Select(c => (c.Id, c.WasLive)));
     }
 
+    [Fact]
+    public void The_first_cards_need_no_answers_and_are_three_at_most()
+    {
+        static ProposedCard Card(int id, string? answer = "x", string? warning = null, bool live = false) => new(id, new CardDefinition(),
+            new CardReview(null!, [new Question { Id = "q", Answer = answer is null ? null : [answer] }], [], warning is null ? [] : [warning])) { WasLive = live };
+
+        Assert.Equal([3, 5, 6], ReviewService.Confident(
+            [Card(1, answer: null), Card(2, warning: "Slow"), Card(3), Card(4, live: true), Card(5), Card(6), Card(7)]).Select(c => c.Id));
+        Assert.Empty(ReviewService.Confident([Card(1, answer: null)]));
+    }
+
     [SqlServerFact]
     public async Task An_upgrade_keeps_the_databases_people_could_use()
     {

@@ -36,7 +36,7 @@ else if (!_ready)
 }
 else
 {
-    @if (_admin)
+    @if (_admin && !_quick)
     {
         <ol class="steps">
             @for (var i = 0; i < Names.Length; i++)
@@ -81,6 +81,52 @@ else
             }
             <MudProgressLinear Indeterminate="true" Class="my-3" aria-label="Working" />
             <MudButton Variant="Variant.Outlined" OnClick="() => _running.Cancel()">Cancel</MudButton>
+        </section>
+    }
+    else if (_quick)
+    {
+        <section class="panel narrow">
+            <h2>Get your first cards</h2>
+            <p>
+                The AI reads your table and column names, works out what kind of system this is, and proposes cards. You first see
+                up to three that need no answers from you. You can tell it more about your business later.
+            </p>
+            @if (_screen is { Names.Count: > 0 })
+            {
+                <div class="box">
+                    <p>With these status names the AI can tell what is unpaid or waiting. Without them it has to ask you more.</p>
+                    <ul>
+                        @foreach (var line in _screen.Names)
+                        {
+                            <li>@line</li>
+                        }
+                    </ul>
+                </div>
+            }
+            @if (_understand is not null && _screen is not null)
+            {
+                <details>
+                    <summary>See what is sent first, to identify your system</summary>
+                    <SentData Message="@_understand.User" />
+                </details>
+                <details>
+                    <summary>See what is sent next, to propose cards (only for the tables it finds useful)</summary>
+                    <SentData Message="@_screen.Cards.User" />
+                </details>
+            }
+            <p class="muted">Four AI requests, sometimes a few more to correct a card. No rows are sent.</p>
+            <div class="actions">
+                @if (_screen is { Names.Count: > 0 })
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => QuickAsync(true)">Get my first cards with status names</MudButton>
+                    <MudButton Variant="Variant.Outlined" OnClick="() => QuickAsync(false)">Without them</MudButton>
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => QuickAsync(false)">Get my first cards</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="() => _quick = false">Set it up step by step</MudButton>
+            </div>
         </section>
     }
     else if (_step == 1)
@@ -240,6 +286,8 @@ else
     private string? _error, _working, _note, _newName, _newTable;
     private CancellationTokenSource? _running;
     private bool _admin, _ready;
+    /// <summary>The first time: cards first, questions about the business later.</summary>
+    private bool _quick;
     private int _step = 1;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -276,7 +324,12 @@ else
             if (_profile is { Areas.Count: 0 }) _profile.Areas = Catalogue.Guess(_profile.SystemType);
             // Editors use what the administrator set up and choose only what to see.
             if (!_admin) await GoAsync(4);
-            else if (_profile is null) _understand = await Reviews.PrepareUnderstandAsync();
+            else if (_profile is null)
+            {
+                _understand = await Reviews.PrepareUnderstandAsync();
+                _screen = await Reviews.PrepareAsync(offerValues: true);
+                _quick = (await Reviews.PendingAsync()).Cards.Count == 0;
+            }
         }
         catch (Exception error)
         {
@@ -296,12 +349,7 @@ else
             if (step == 2) _structure = await Connections.StructureAsync();
             if (step == 4)
             {
-                _goals = _profile?.Goals is { Count: > 0 } goals ? goals :
-                [
-                    new("Things that need attention", "What is overdue, waiting or running low.") { Use = true },
-                    new("Sales and money trends", "How sales and payments move month by month.") { Use = true },
-                    new("Best customers and products", "Who and what brings in the most.") { Use = true },
-                ];
+                LoadGoals();
                 _note = _profile?.Note;
                 _screen = await Reviews.PrepareAsync(offerValues: true);
             }
@@ -312,6 +360,33 @@ else
             _error = DatabaseKinds.Describe(error);
         }
     }
+
+    private void LoadGoals() => _goals = _profile?.Goals is { Count: > 0 } goals ? goals :
+    [
+        new("Things that need attention", "What is overdue, waiting or running low.") { Use = true },
+        new("Sales and money trends", "How sales and payments move month by month.") { Use = true },
+        new("Best customers and products", "Who and what brings in the most.") { Use = true },
+    ];
+
+    // All steps in one go, with what the AI found taken as it is. Every part of it can be corrected later.
+    private Task QuickAsync(bool shareNames) => RunAsync("The AI is reading your table and column names.", async cancel =>
+    {
+        // After a failure further on, what was already paid for is used again.
+        if (_profile is null)
+        {
+            var found = await Reviews.UnderstandAsync(cancel);
+            await Connections.SaveProfileAsync(found);
+            _profile = found;
+        }
+        _working = "Studying the tables it chose and finding how they connect. Nothing is sent.";
+        StateHasChanged();
+        _structure ??= await Connections.StructureAsync();
+        await StudyEntitiesAsync(cancel);
+        LoadGoals();
+        _working = "Building your cards. This can take a few minutes.";
+        await BuildCardsAsync(shareNames, cancel);
+        Navigation.NavigateTo("/confirm?first=true");
+    });
 
     private Task UnderstandAsync() => RunAsync("The AI is reading your table and column names.", async cancel =>
     {
@@ -338,6 +413,12 @@ else
     // The chosen things decide which tables are studied, and so which links are offered.
     private Task ConfirmEntitiesAsync() => RunAsync("Studying those tables and finding how they connect. Nothing is sent.", async cancel =>
     {
+        await StudyEntitiesAsync(cancel);
+        _step = 3;
+    });
+
+    private async Task StudyEntitiesAsync(CancellationToken cancel)
+    {
         await Connections.SaveProfileAsync(_profile!);
         var wanted = _profile!.Entities.Where(e => e.Use).SelectMany(e => e.Tables).ToHashSet();
         // Tables they point to, such as the products on an order and then their categories, are needed to
@@ -350,8 +431,7 @@ else
         }
         var others = _structure!.Tables.Select(t => t.Name).Where(n => !wanted.Contains(n)).ToHashSet();
         await Connections.AnalyseAsync(new TableChoices(wanted, others), new Progress<AnalysisProgress>(), cancel);
-        _step = 3;
-    });
+    }
 
     private async Task ConfirmLinksAsync()
     {
@@ -362,25 +442,30 @@ else
     private Task BuildAsync(bool shareNames) => RunAsync("Building your cards. This can take a few minutes.",
         async cancel =>
         {
-            // The correcting step is listed only if it turns out to be needed.
-            foreach (var step in new[] { SuggestStep.Prepare, SuggestStep.Attention, SuggestStep.Trends, SuggestStep.Review, SuggestStep.Test })
-                _progress[step] = new(step, step == SuggestStep.Prepare ? StepState.Running : StepState.Waiting);
-            var progress = new Progress<SuggestProgress>(Show);
-            // Sending status names and keeping the profile are the administrator's choices.
-            if (_admin)
-            {
-                await Connections.ShareValuesAsync(shareNames);
-                if (_profile is not null)
-                {
-                    _profile.Goals = _goals;
-                    _profile.Note = _note ?? "";
-                    await Connections.SaveProfileAsync(_profile);
-                }
-            }
-            await Reviews.SuggestAsync(cancel, business: Business(), checklist: Catalogue.Checklist(_profile?.Areas ?? []),
-                progress: progress);
+            await BuildCardsAsync(shareNames, cancel);
             Navigation.NavigateTo("/confirm");
         });
+
+    private async Task BuildCardsAsync(bool shareNames, CancellationToken cancel)
+    {
+        // The correcting step is listed only if it turns out to be needed.
+        foreach (var step in new[] { SuggestStep.Prepare, SuggestStep.Attention, SuggestStep.Trends, SuggestStep.Review, SuggestStep.Test })
+            _progress[step] = new(step, step == SuggestStep.Prepare ? StepState.Running : StepState.Waiting);
+        var progress = new Progress<SuggestProgress>(Show);
+        // Sending status names and keeping the profile are the administrator's choices.
+        if (_admin)
+        {
+            await Connections.ShareValuesAsync(shareNames);
+            if (_profile is not null)
+            {
+                _profile.Goals = _goals;
+                _profile.Note = _note ?? "";
+                await Connections.SaveProfileAsync(_profile);
+            }
+        }
+        await Reviews.SuggestAsync(cancel, business: Business(), checklist: Catalogue.Checklist(_profile?.Areas ?? []),
+            progress: progress);
+    }
 
     private readonly Dictionary<SuggestStep, SuggestProgress> _progress = [];
 
