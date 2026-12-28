@@ -227,7 +227,7 @@ else
                                     <span class="figure">@card.Result!.ItemCount.ToString("N0")</span>
                                 }
                             </span>
-                            <span class="kpi-sub">@(money is null ? items : $"{card.Result!.ItemCount:N0} {items}")</span>
+                            <span class="kpi-sub">@(money is null ? items : $"{card.Result!.ItemCount:N0} {items}")@(Display.SinceLastWeek(card) is { } moved ? $", {moved}" : "")</span>
                         }
                     </a>
                     <div class="kpi-extra">

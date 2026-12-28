@@ -71,6 +71,20 @@ else
         </div>
     }
 
+    @if (_history.Count > 0)
+    {
+        <section class="panel history">
+            <h2>How it moved</h2>
+            @foreach (var line in _history)
+            {
+                <p class="moved">@Display.Moved(line)</p>
+                <ChartCard Name="@(line.Currency ?? card.Definition.Noun)" Labels="Display.DayLabels(line)"
+                           Values="line.Days.Select(d => (double)d.Value).ToArray()" IsBar="false" />
+            }
+            <p class="muted">The last reading of each day, for up to 90 days, since the card got the rule it has now.</p>
+        </section>
+    }
+
     <div class="rule-panel">
         <CardRule Definition="card.Definition" Conditions="card.Conditions" />
         @if (card.Editing)
@@ -164,6 +178,7 @@ else
     [SupplyParameterFromQuery] public string? To { get; set; }
 
     private (DashboardCard Card, DetailRows? Rows, string? Error)? _data;
+    private List<CardHistory> _history = [];
     private bool _loading = true;
     private string? _search;
 
@@ -215,6 +230,8 @@ else
     private async Task LoadAsync()
     {
         _data = await Dashboard.RowsAsync(Id, Dates);
+        // It is about the card as it stands, not about chosen dates.
+        _history = _data is null || Dates is not null ? [] : await Dashboard.HistoryAsync(Id);
         _loading = false;
     }
 

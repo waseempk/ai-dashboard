@@ -162,6 +162,8 @@ GROUP BY b.CurrencyCode;
 }
 ```
 
+A card to act on also shows its own past: the last good result of each day since its present version was approved, from `Results`. No query is run for it.
+
 Months with no sales are filled with zero by the app. The period that is not over is left off the chart and told in words, such as "December so far: EUR 120.00".
 
 ## Hard data problems

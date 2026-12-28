@@ -35,7 +35,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 24 | [Simpler menu](#24-simpler-menu) | UX | Low | Done |
 | 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | Done |
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | Done |
-| 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
+| 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | Done |
 | 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
 | 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
 | | **P3: product direction** | | | |
@@ -379,6 +379,9 @@ for opens. An address of another site, a file or a sign-in page leads to the das
 **Problem.** 90 days of results are stored but never shown.
 
 **Done when** an attention card shows how its count or amount moved, without new queries.
+
+**Result (28 December 2026).** A card to act on shows a line of its last 90 days on its own page, one for each currency, and "2 more than a week ago" on
+the dashboard. It comes from saved results: the last good one of each day since the card got its present rule.
 
 ### 28. Harden sign-in
 

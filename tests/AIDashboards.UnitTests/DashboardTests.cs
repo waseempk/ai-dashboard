@@ -624,6 +624,47 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task The_history_of_a_card_is_the_last_good_reading_of_each_day_under_its_present_rule()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        Assert.Empty(await app.Dashboard.HistoryAsync(id));
+        Assert.Null((await app.CardAsync(id)).MoreThanLastWeek);
+
+        var noon = DateTime.UtcNow.Date.AddHours(12);
+        await using (var db = app.CreateDbContext())
+        {
+            // The rule was approved 10 days ago; the reading of day 12 belongs to another one.
+            (await db.Cards.Include(c => c.Versions).SingleAsync()).Versions.MaxBy(v => v.Id)!.ConfirmedUtc = noon.AddDays(-10).AddHours(-1);
+            await db.Connections.ExecuteUpdateAsync(c => c.SetProperty(x => x.TimeZone, "UTC"));
+            CardResultRow Row(int daysAgo, int hours, long count, ResultStatus status = ResultStatus.Ok) => new()
+            {
+                CardId = id, Status = status, RefreshedUtc = noon.AddDays(-daysAgo).AddHours(hours),
+                ValuesJson = status == ResultStatus.Ok ? JsonSerializer.Serialize(new CardResult(count, null, [], []), CardDefinition.Json) : null,
+            };
+            db.AddRange(Row(12, 0, 99), Row(10, 0, 4), Row(8, 0, 5), Row(8, 3, 6), Row(8, 5, 0, ResultStatus.Failed));
+            await db.SaveChangesAsync();
+        }
+        await app.Dashboard.RefreshAsync();
+
+        var line = Assert.Single(await app.Dashboard.HistoryAsync(id));
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        Assert.Equal((today.AddDays(-10), 11, false), (line.Days[0].Day, line.Days.Count, line.IsMoney));
+        Assert.Equal([4, 4, 6, 6, 6, 6, 6, 6, 6, 6, 15], line.Days.Select(d => d.Value));
+        Assert.Equal($"Up from 4 on {today.AddDays(-10).ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)} to 15", Display.Moved(line));
+        Assert.Equal((11, 6), (Display.DayLabels(line).Length, Display.DayLabels(line).Count(l => l.Length > 0)));
+        Assert.Equal("9 more than a week ago", Display.SinceLastWeek(await app.CardAsync(id)));
+        // With chosen dates the number is another one, so it is not compared.
+        Assert.Null((await app.Dashboard.LoadAsync(new CardDates(today.AddDays(-5), today))).Single().MoreThanLastWeek);
+
+        // Only for people who have the card.
+        app.Signed = new Me(99, "stranger", UserRole.Viewer);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.HistoryAsync(id));
+    }
+
+    [SqlServerFact]
     public async Task An_upgrade_keeps_the_databases_people_could_use()
     {
         using var app = new App();

@@ -60,6 +60,31 @@ public static class Display
 
     public static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
+    /// <summary>"3 more than a week ago", or null when it is the same or not known.</summary>
+    public static string? SinceLastWeek(DashboardCard card) => card.MoreThanLastWeek switch
+    {
+        null or 0 => null,
+        > 0 and var more => $"{more:N0} more than a week ago",
+        var fewer => $"{-fewer:N0} fewer than a week ago",
+    };
+
+    /// <summary>"From 12 on 3 Dec to 21 now", for one line of a card's history.</summary>
+    public static string Moved(CardHistory history)
+    {
+        string Text(decimal value) => history.IsMoney ? Money(history.Currency, value) : Number(value);
+        var (first, last) = (history.Days[0], history.Days[^1]);
+        var since = first.Day.ToString("d MMM", CultureInfo.InvariantCulture);
+        return first.Value == last.Value ? $"{Text(last.Value)}, the same as on {since}"
+            : $"{(last.Value > first.Value ? "Up" : "Down")} from {Text(first.Value)} on {since} to {Text(last.Value)}";
+    }
+
+    /// <summary>At most eight dates below a line, so that they can be read. The others are empty.</summary>
+    public static string[] DayLabels(CardHistory history)
+    {
+        var step = (history.Days.Count + 7) / 8;
+        return history.Days.Select((d, i) => i % step == 0 ? d.Day.ToString("d MMM", CultureInfo.InvariantCulture) : "").ToArray();
+    }
+
     /// <summary>A column of the records in words.</summary>
     public static string Heading(string column)
     {

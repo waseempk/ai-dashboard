@@ -209,6 +209,8 @@ table.choose label { display: flex; gap: .6rem; align-items: center; cursor: poi
 .ago { display: block; color: var(--overdue); }
 .mud-table th, table.grid th, .drill-table td { white-space: nowrap; }
 .origin { display: block; color: var(--muted); font-size: .8rem; margin: 0; }
+.history { margin-top: 1rem; }
+.moved { font-weight: 600; margin-bottom: 0; }
 .trend { font-weight: 600; margin: .25rem 0 .5rem; }
 .trend.up { color: var(--clear); }
 .trend.down { color: var(--overdue); }

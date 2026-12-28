@@ -37,6 +37,8 @@ public sealed record DashboardCard(
     public string DbType { get; init; } = "";
     /// <summary>Today where the business is, and the month its financial year starts.</summary>
     public DateOnly Today { get; init; }
+    /// <summary>How many more items there are than about a week ago, by the same rule. Null when that is not known.</summary>
+    public long? MoreThanLastWeek { get; init; }
     public int YearStartMonth { get; init; } = 1;
 }
 
@@ -47,6 +49,9 @@ public sealed record ShareRow(int CardId, string Title, Dictionary<int, bool> Wi
 public sealed record OwnedCard(int Id, string Title, int OwnerId, int ConnectionId);
 
 public sealed record CardDates(DateOnly? From, DateOnly? To);
+
+/// <summary>One value of a card, day by day: its count, or its amount in one currency.</summary>
+public sealed record CardHistory(string? Currency, bool IsMoney, List<(DateOnly Day, decimal Value)> Days);
 
 public sealed class DashboardService(
     IDbContextFactory<AppDbContext> factory,
@@ -373,13 +378,15 @@ public sealed class DashboardService(
                 : latest;
             var place = places[card.Id];
             var database = databases[card.ConnectionId];
+            var weekAgo = await LastWeekAsync(db, card.Id, version.ConfirmedUtc, cancel);
+            var result = shown?.ValuesJson is { } json ? JsonSerializer.Deserialize<CardResult>(json, CardDefinition.Json) : null;
             var own = card.OwnerId == me.Id;
             var hasRows = own || place.WithRows;
             list.Add(new DashboardCard(card.Id, Current(card), version.RuleText, place.SortOrder,
                 latest?.Status ?? ResultStatus.Ok,
                 // The full message names the new value, which is more than a total.
                 card.State == CardState.CheckMe && !hasRows ? "A new value appeared. The owner of this card has to say what it means." : latest?.Message,
-                shown?.ValuesJson is { } json ? JsonSerializer.Deserialize<CardResult>(json, CardDefinition.Json) : null,
+                result,
                 shown is null ? null : DateTime.SpecifyKind(shown.RefreshedUtc, DateTimeKind.Utc),
                 card.State, own && me.CanEdit && card.ReviewJson is not null, place.Section)
             {
@@ -391,6 +398,7 @@ public sealed class DashboardService(
                 Database = databases.Count > 1 ? database.Name : "",
                 DbType = database.DbType,
                 Today = Today(database.TimeZone),
+                MoreThanLastWeek = HasHistory(Current(card)) && latest?.Status == ResultStatus.Ok ? result?.ItemCount - weekAgo : null,
                 YearStartMonth = database.FinancialYearStartMonth,
             });
         }
@@ -412,6 +420,62 @@ public sealed class DashboardService(
 
         return Urgency.Order(list, c => c.Definition.Category, c => c.Result?.OldestItem, c => c.SortOrder,
             c => c.Result is null ? 0 : Display.AtRisk(c.Definition, c.Result)).ToList();
+    }
+
+    /// <summary>Things to act on, whose number is a level. Charts and watched cards show their months already.</summary>
+    private static bool HasHistory(CardDefinition card) => card.Category != CardCategory.Insight && card.Watch is null;
+
+    private static async Task<long?> LastWeekAsync(AppDbContext db, int cardId, DateTime since, CancellationToken cancel)
+    {
+        // A reading from long before would be a different comparison than the one the card names.
+        var (until, from) = (DateTime.UtcNow.AddDays(-7), DateTime.UtcNow.AddDays(-9));
+        var json = await db.Results.AsNoTracking()
+            .Where(r => r.CardId == cardId && r.Status == ResultStatus.Ok && r.RefreshedUtc <= until && r.RefreshedUtc >= from && r.RefreshedUtc >= since)
+            .OrderByDescending(r => r.RefreshedUtc).Select(r => r.ValuesJson).FirstOrDefaultAsync(cancel);
+        return json is null ? null : JsonSerializer.Deserialize<CardResult>(json, CardDefinition.Json)!.ItemCount;
+    }
+
+    /// <summary>
+    /// The last good reading of each day, from what earlier refreshes saved: no database is read. It starts when the card got
+    /// the rule it has now, because numbers of another rule do not compare. A day without a reading keeps the value before it.
+    /// </summary>
+    public async Task<List<CardHistory>> HistoryAsync(int cardId, CancellationToken cancel = default)
+    {
+        await RequireOnDashboardAsync(cardId);
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        var card = await db.Cards.AsNoTracking().Include(c => c.Versions).SingleAsync(c => c.Id == cardId, cancel);
+        var definition = Current(card);
+        if (!HasHistory(definition)) return [];
+        var since = Latest(card).ConfirmedUtc;
+        var zone = await db.Connections.Where(c => c.Id == card.ConnectionId).Select(c => c.TimeZone).SingleAsync(cancel);
+        DateOnly Day(DateTime utc) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc),
+            string.IsNullOrEmpty(zone) ? TimeZoneInfo.Local : TimeZoneInfo.FindSystemTimeZoneById(zone)));
+
+        // There can be a reading every 15 minutes, so only the last of each day is opened.
+        var times = await db.Results.AsNoTracking().Where(r => r.CardId == cardId && r.Status == ResultStatus.Ok && r.RefreshedUtc >= since)
+            .Select(r => new { r.Id, r.RefreshedUtc }).ToListAsync(cancel);
+        var last = times.GroupBy(r => Day(r.RefreshedUtc)).ToDictionary(g => g.MaxBy(r => r.RefreshedUtc)!.Id, g => g.Key);
+        var ids = last.Keys.ToList();
+        var results = (await db.Results.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => new { r.Id, r.ValuesJson }).ToListAsync(cancel))
+            .ToDictionary(r => last[r.Id], r => JsonSerializer.Deserialize<CardResult>(r.ValuesJson!, CardDefinition.Json)!);
+        if (results.Count < 2) return [];
+
+        var money = definition.MoneyMeasure();
+        var currencies = money is null ? [null] : results.Values.SelectMany(r => r.Summary).Select(s => s.Currency).Distinct().Order().ToList();
+        // Nothing owed on any day, so there is nothing to draw.
+        return currencies.Select(currency =>
+        {
+            var days = new List<(DateOnly, decimal)>();
+            var value = 0m;
+            for (var day = results.Keys.Min(); day <= results.Keys.Max(); day = day.AddDays(1))
+            {
+                if (results.TryGetValue(day, out var read))
+                    value = money is null ? read.ItemCount
+                        : read.Summary.FirstOrDefault(s => s.Currency == currency)?.Measures.GetValueOrDefault(money.Name) ?? 0;
+                days.Add((day, value));
+            }
+            return new CardHistory(currency, money is not null, days);
+        }).ToList();
     }
 
     private static List<string> Conditions(Card card)
@@ -452,7 +516,7 @@ public sealed class DashboardService(
         try
         {
             var result = await open.Runner.RunAsync(card.Definition, open.Context, cancel);
-            return card with { InRange = true, Status = ResultStatus.Ok, Message = null, Result = result, RefreshedUtc = DateTime.UtcNow };
+            return card with { InRange = true, MoreThanLastWeek = null, Status = ResultStatus.Ok, Message = null, Result = result, RefreshedUtc = DateTime.UtcNow };
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
