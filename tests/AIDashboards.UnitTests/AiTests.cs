@@ -336,6 +336,40 @@ public sealed class CardSuggesterTests
         Assert.Empty(set.Cards);
         Assert.Single(set.LeftOut);
     }
+
+    [SqlServerFact]
+    public async Task Remembered_values_are_sent_only_when_the_request_already_holds_them()
+    {
+        using var s = await Study.RunAsync();
+        var remembered = new Dictionary<(string, string), List<string>>
+        {
+            [("values:waiting", "Orders.Status")] = ["NEW"],
+            [("link", "Orders.cust_id>Customers.Id")] = ["yes"],
+            [("share", "values")] = ["no"],
+        };
+        var allowed = new SchemaPayload(s.Structure, s.Analysis.Tables.Where(t => t.Chosen).Select(t => t.Name), s.Analysis.Links,
+            new Dictionary<(string, string), List<ValueOption>> { [("Orders", "Status")] = [new("NEW", 1, null)] });
+
+        // Every kind of request, with the answer still used inside the app.
+        var previous = WaitingOrders(s) with
+        {
+            Questions = [new AiQuestion("q1", "values", s.Column("Orders", "Status"), "waiting", "Which?", ["NEW"])],
+        };
+        var ai = new FakeAi(Reply(WaitingOrders(s)));
+        var suggester = new CardSuggester(s.Provider, ai);
+        var set = await suggester.SuggestAsync(s.Payload, s.Analysis.Links, Context, remembered, "only new ones", previous);
+        await suggester.SuggestTeamAsync(s.Payload, s.Analysis.Links, Context, remembered);
+        Assert.Equal(["NEW"], set.Cards.Single().Questions[0].Answer);
+        Assert.True(ai.Sent.Count >= 4);
+        Assert.All(ai.Sent, r => Assert.DoesNotContain("\"NEW\"", r.User));
+        Assert.All(ai.Sent, r => Assert.Contains("values:waiting Orders.Status", r.User));
+        Assert.All(ai.Sent, r => Assert.DoesNotContain("share values", r.User));
+
+        Assert.Contains("\"values:waiting Orders.Status\":[\"NEW\"]", CardSuggester.CardsRequest(allowed, remembered).User);
+        // A value that was not on the list the owner saw stays private.
+        remembered[("values:waiting", "Orders.Status")] = ["NEW", "SECRET"];
+        Assert.DoesNotContain("SECRET", CardSuggester.CardsRequest(allowed, remembered).User);
+    }
 }
 
 public sealed class ClaudeProviderTests

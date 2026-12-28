@@ -10,6 +10,16 @@
     {
         <p><strong>About your business:</strong> @_business</p>
     }
+    @if (_answers.Count > 0)
+    {
+        <p><strong>Your earlier answers:</strong></p>
+        <ul>
+            @foreach (var answer in _answers)
+            {
+                <li>@answer</li>
+            }
+        </ul>
+    }
     @if (_tables.Count == 0)
     {
         <p class="muted">No table details were in this request.</p>
@@ -43,10 +53,28 @@
 
     private sealed record Sent(string Name, List<string> Columns, List<string> Values);
     private List<Sent> _tables = [];
+    private List<string> _answers = [];
     private string _owner = "", _business = "";
 
     protected override void OnParametersSet() =>
-        (_tables, _owner, _business) = (Tables(Message), Line(Message, "Owner's request (may be empty):"), Business(Message));
+        (_tables, _answers, _owner, _business) =
+            (Tables(Message), Answers(Message), Line(Message, "Owner's request (may be empty):"), Business(Message));
+
+    private static List<string> Answers(string message)
+    {
+        var text = Line(message, "Already confirmed by the owner:");
+        if (text.Length == 0) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, List<string>>>(text)!
+                .Select(a => $"{a.Key}: {string.Join(", ", a.Value)}").ToList();
+        }
+        catch (JsonException)
+        {
+            // Shown as it is: what was sent must never be hidden.
+            return [text];
+        }
+    }
 
     private static string Line(string message, string start)
     {

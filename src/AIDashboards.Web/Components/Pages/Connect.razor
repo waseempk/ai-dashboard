@@ -3,6 +3,7 @@
 @using System.Globalization
 @using AIDashboards.Db
 @inject ConnectionService Connections
+@inject DashboardService Dashboard
 @inject NavigationManager Navigation
 
 <PageTitle>Databases</PageTitle>
@@ -10,6 +11,11 @@
 <PageHead Title="Databases">
     <Lead>Connect one or several. The app only reads, and saves your details encrypted on this computer.</Lead>
 </PageHead>
+
+@if (_saved is not null)
+{
+    <MudAlert Severity="Severity.Success" Class="mb-3">@_saved</MudAlert>
+}
 
 @if (_all.Count > 0)
 {
@@ -37,8 +43,9 @@
                                 @if (!sample)
                                 {
                                     <button type="button" class="quiet-button" @onclick="() => OpenAsync(database.Id)">Tables and links</button>
+                                    <button type="button" class="quiet-button ml-3" disabled="@_busy" @onclick="() => EditAsync(database.Id)">Edit</button>
                                 }
-                                <button type="button" class="quiet-button ml-3" @onclick="() => _removing = database.Id">Remove</button>
+                                <button type="button" class="quiet-button ml-3" disabled="@_busy" @onclick="() => _removing = database.Id">Remove</button>
                             }
                         </td>
                     </tr>
@@ -52,14 +59,23 @@
     </section>
 }
 
-<h2>@(_all.Any(c => c.DbType != "sqlite") ? "Add another database" : "Connect your database")</h2>
+<h2 tabindex="-1" @ref="_heading">@(_editing is { } edited ? $"Edit {edited.Name}"
+    : _all.Any(c => c.DbType != "sqlite") ? "Add another database" : "Connect your database")</h2>
+@if (_editing is not null)
+{
+    <p class="muted">Its cards, links and sharing stay as they are. Test the details, then save.</p>
+    @if (_editing.Settings is null)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-3">The saved details cannot be opened on this computer. Type them again; the cards are kept.</MudAlert>
+    }
+}
 
 <div class="split">
     <div>
         <section class="panel step">
             <h2><span>1</span>Where is your database?</h2>
             <div class="fields">
-                <MudSelect T="string" Value="_kind" ValueChanged="SetKind" Label="Database type" Variant="Variant.Outlined"
+                <MudSelect T="string" Value="_kind" ValueChanged="SetKind" Label="Database type" Variant="Variant.Outlined" Disabled="@(_editing is not null)"
                            Margin="Margin.Dense" Class="wide">
                     @foreach (var kind in DatabaseKinds.All)
                     {
@@ -71,7 +87,7 @@
                                  HideSpinButtons="true" Min="1" Max="65535" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 <MudTextField @bind-Value="_database" Label="Database" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 <MudTextField @bind-Value="_user" Label="User name" UserAttributes="@NoUserFill" HelperText="@Kind.UserHelp" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                <MudTextField @bind-Value="_password" Label="Password" UserAttributes="@NoPasswordFill" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_password" Label="Password" UserAttributes="@NoPasswordFill" HelperText="@PasswordHelp" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 <div class="wide">
                     <MudCheckBox @bind-Value="_trust" Label="Trust the server certificate" Color="Color.Primary" />
                     <div class="muted">Only for a server you know. It stops the app checking who it is talking to.</div>
@@ -82,6 +98,10 @@
                            OnClick="TestAsync" Disabled="_busy">
                     @(_busy ? "Connecting…" : "Test connection")
                 </MudButton>
+                @if (_editing is not null)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="StopEditing" Disabled="_busy">Cancel</MudButton>
+                }
             </div>
             @if (Tested)
             {
@@ -121,14 +141,21 @@
                 {
                     <MudCheckBox @bind-Value="_accept" Label="This login can change data. Continue anyway." Color="Color.Warning" />
                 }
-                @if (_all.Any(c => c.DbType == "sqlite"))
+                @if (Moved)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mt-3">
+                        This is a different server or database. The existing cards will read from it, for everyone who has them.
+                        A card whose tables are not there will say "Needs fix". To keep the old database too, cancel and add this one as another.
+                    </MudAlert>
+                }
+                @if (_editing is null && _all.Any(c => c.DbType == "sqlite"))
                 {
                     <p class="muted">The sample business and its cards are removed when you save.</p>
                 }
                 <div class="actions">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync"
                                Disabled="@(_busy || (NeedsConsent && !_accept))">
-                        Save and study the database
+                        @(_editing is null ? "Save and study the database" : "Save changes")
                     </MudButton>
                 </div>
             </section>
@@ -205,6 +232,45 @@
     private ServerSettings? _tested;
     private List<ConnectionInfo> _all = [];
     private int? _removing;
+    private ConnectionEdit? _editing;
+    private ElementReference _heading;
+    private string? _saved;
+
+    private string PasswordHelp => _editing is { HasPassword: true }
+        ? "Leave empty to keep the saved password. A new server, port or user name, or trusting the certificate, needs it typed again." : "";
+
+    private bool Moved => _editing is { Settings: { } old } && !ConnectionService.SamePlace(Typed, old);
+
+    private async Task EditAsync(int id)
+    {
+        StopEditing();
+        _saved = null;
+        try
+        {
+            _editing = await Connections.EditAsync(id);
+        }
+        catch (InvalidOperationException error)
+        {
+            _error = error.Message;
+            _all = await Connections.ListAsync();
+            return;
+        }
+        _kind = _editing.DbType;
+        if (_editing.Settings is { } settings)
+            (_server, _port, _database, _user, _trust) =
+                (settings.Server, settings.Port, settings.Database, settings.User, settings.TrustServerCertificate);
+        if (_editing.TimeZone.Length > 0) _timeZone = _editing.TimeZone;
+        _yearStart = _editing.YearStartMonth;
+        await _heading.FocusAsync();
+    }
+
+    private void StopEditing()
+    {
+        _editing = null;
+        (_server, _port, _database, _user, _password, _trust) = (null, null, null, null, null, false);
+        (_timeZone, _yearStart, _accept) = (TimeZoneInfo.Local.Id, 1, false);
+        SetKind("sqlserver");
+    }
 
     protected override async Task OnInitializedAsync() => _all = await Connections.ListAsync();
 
@@ -218,6 +284,7 @@
     {
         await Connections.RemoveAsync(id);
         _removing = null;
+        if (_editing?.Id == id) StopEditing();
         _all = await Connections.ListAsync();
     }
 
@@ -256,10 +323,20 @@
         _busy = true;
         try
         {
-            var provider = Kind.Open(settings, "");
+            var complete = _editing is { } editing ? await Connections.CompleteAsync(editing.Id, settings) : settings;
+            if (complete is null)
+            {
+                _error = "Type the password again. The saved one is only used for the same server, port and user name, with the certificate checked as before.";
+                return;
+            }
+            var provider = Kind.Open(complete, "");
             _tables = (await provider.ReadCatalogAsync()).Tables.Count;
             _result = await provider.CheckWriteAsync();
             _tested = settings;
+        }
+        catch (InvalidOperationException error) when (_editing is not null)
+        {
+            _error = error.Message;
         }
         catch (Exception error)
         {
@@ -273,7 +350,31 @@
 
     private async Task SaveAsync()
     {
-        if (!Tested) return;
+        if (!Tested || _busy) return;
+        if (_editing is { } editing)
+        {
+            _busy = true;
+            try
+            {
+                await Connections.UpdateAsync(editing.Id, _tested!, _result!.CanWrite, _timeZone, _yearStart);
+                var moved = Moved;
+                // The old values came from the old details.
+                await Dashboard.RefreshAsync();
+                StopEditing();
+                _saved = moved ? "Saved, and the cards were read again. Open Tables and links to study this database before asking for new cards."
+                    : "Saved, and the cards were read again.";
+            }
+            catch (InvalidOperationException error)
+            {
+                _error = error.Message;
+            }
+            finally
+            {
+                _busy = false;
+            }
+            _all = await Connections.ListAsync();
+            return;
+        }
         await Connections.SaveAsync(_kind, _tested!, _result!.CanWrite, _timeZone, _yearStart);
         Navigation.NavigateTo("/analyse");
     }

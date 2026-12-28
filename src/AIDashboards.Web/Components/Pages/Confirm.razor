@@ -219,7 +219,7 @@ else
             }
             <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="ApplyAsync">Apply</MudButton>
             <MudTextField @bind-Value="_text" Label="Or tell us what is wrong" Lines="2" MaxLength="500" Class="mt-3"
-                          HelperText="Your words and the card's table and column ids are sent to the AI." />
+                          HelperText="Your words, this card, your earlier answers, and the names, types and links of the chosen tables are sent to the AI. No rows. Status names only if an administrator allowed it." />
             <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_text))" OnClick="ReviseAsync">
                 Ask the AI again
             </MudButton>

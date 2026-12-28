@@ -1,0 +1,325 @@
+# Tasks from the review of 28 December 2026
+
+Worked on one at a time, from the top. A task is done when its "Done when" list holds and the tests pass.
+
+**Status:** `To do`, `In progress`, `Done`, `Needs you` (a decision or something only the owner can do).
+
+| # | Task | Area | Severity | Status |
+|---|---|---|---|---|
+| | **P0: before any pilot** | | | |
+| 1 | [Stop data values reaching the AI without permission](#1-stop-data-values-reaching-the-ai-without-permission) | Security | High | Done |
+| 2 | [Put the project under version control](#2-put-the-project-under-version-control) | Operations | High | Done |
+| 3 | [Edit a saved connection](#3-edit-a-saved-connection) | Feature | High | Done |
+| 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | To do |
+| 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | To do |
+| 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | To do |
+| 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
+| 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
+| | **P1: before a paid release** | | | |
+| 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | To do |
+| 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | To do |
+| 11 | [Access per database](#11-access-per-database) | Security | Medium | To do |
+| 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
+| 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
+| 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
+| 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
+| 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
+| 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | To do |
+| 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | To do |
+| 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | To do |
+| 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
+| 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
+| 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
+| | **P2: improvements** | | | |
+| 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | To do |
+| 24 | [Simpler menu](#24-simpler-menu) | UX | Low | To do |
+| 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | To do |
+| 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
+| 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
+| 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
+| 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
+| | **P3: product direction** | | | |
+| 30 | [Assign, snooze and mark as handled](#30-assign-snooze-and-mark-as-handled) | Idea | | Needs you |
+| 31 | [Niche, name and templates](#31-niche-name-and-templates) | Idea | | Needs you |
+| 32 | [Decide on MySQL and MariaDB for the first release](#32-decide-on-mysql-and-mariadb-for-the-first-release) | Scope | | Needs you |
+
+## P0: before any pilot
+
+### 1. Stop data values reaching the AI without permission
+
+**Problem.** When a person answers "which statuses mean paid?", the values they tick are remembered and sent with every
+later request, under "Already confirmed by the owner". This happens even when the administrator chose "Build without
+status names". The preview and the "What was sent" history do not show that line. The Fix screen also says only the
+card's ids are sent, when the names of all chosen tables are.
+
+**Where.** `CardSuggester.CardsRequest`, `ReviewService.AnswersAsync`, `SentData.razor`, `Confirm.razor`.
+
+**Done when**
+- A remembered value is sent only if the same request already holds it with permission.
+- The rule sits in the one place that builds the request, so no caller can miss it.
+- Remembered answers still work inside the app.
+- The preview and the history show the earlier answers that are sent.
+- The Fix screen says what is really sent.
+- Tests cover permission given, refused and withdrawn.
+
+**Result (28 December 2026).** Fixed in `CardSuggester.Sendable`. Without permission the AI is told only that a question was
+answered. 205 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Requests sent before this fix are not
+undone: their earlier answers now show under AI settings, "What was sent".
+
+### 2. Put the project under version control
+
+Done by the owner on 28 December 2026: first commit on `main`, pushed to GitHub.
+
+### 3. Edit a saved connection
+
+**Problem.** A changed database password, server name or certificate setting can only be fixed by removing the database,
+which deletes its cards for everyone.
+
+**Where.** `ConnectionService`, `Connect.razor`.
+
+**Done when**
+- An administrator can change server, port, database, login, password, certificate setting, time zone and year start.
+- The new details must pass the same test and write check before they are saved.
+- The saved password is never shown. Leaving it empty keeps it only while server, port and login are unchanged, so it
+  cannot be sent to another server.
+- Cards, links, answers and sharing stay.
+- Pointing at a different database gives a clear warning.
+
+**Result (28 December 2026).** Databases has an Edit button. The password must also be typed again when "Trust the server
+certificate" is newly ticked. Moving to another server or database withdraws the permission to send status names, so the app
+asks again. 207 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Also tried in the browser on SQL Server.
+
+### 4. Recover a lost administrator password
+
+**Problem.** If the only administrator forgets the password, Help says to delete the data folder: all cards and
+connections are lost.
+
+**Where.** `Program.cs`, `AccountService`, `Help.razor`.
+
+**Done when**
+- Someone with Windows administrator rights on the computer can reset it with a command. There is no reset on the web page.
+- The password is not taken as a command-line argument, where other programs can see it.
+- Old sign-ins of that account end. Nothing else is lost.
+- Help describes the steps.
+
+### 5. Refresh only the card that changed
+
+**Problem.** Approving one card or changing one limit reads every card in every database again.
+
+**Where.** `DashboardService.RefreshAsync`, `SetLimitAsync`, `ReviewService.ConfirmAsync`.
+
+**Done when**
+- Both actions read only their own card. "Refresh now" and the timer still read all.
+- The table catalogue is read once per database in a refresh, not once per card.
+- One card's refresh does not postpone the timer for the others.
+
+### 6. Refuse network access without HTTPS
+
+**Problem.** Help and `06-security.md` say HTTPS is required on a network, but nothing enforces it. The installed service is
+also started with `--urls`, which appears to override the `Urls` setting that Help tells people to change.
+
+**Where.** `Program.cs`, `installer/AIDashboards.iss`, `Help.razor`.
+
+**Done when**
+- The app stops at start-up with a clear message if it would listen on a network address over plain http.
+- The sign-in cookie is marked secure when HTTPS is used on a network.
+- The documented steps work on an installed copy and survive an upgrade.
+
+### 7. Rebuild and test the installer
+
+**Problem.** `artifacts/AIDashboards-Setup-0.1.0.exe` is from 24 December, before users, sharing and several databases. It
+has never been run.
+
+**Needs you.** A clean Windows PC or virtual machine, and approval to install there. Do this after tasks 3 to 6.
+
+**Done when**
+- Install, first sign-in, sample data, a real database, restart, upgrade and uninstall are tried and noted.
+- Upgrading keeps users, cards and connections.
+- Connecting to SQL Server on the same PC works as the service account, or the app explains why not.
+
+### 8. Try the real AI service
+
+**Problem.** The AI part has only been run against stand-ins.
+
+**Needs you.** Your own API key, entered by you in the app, and a small cost per run. Use the `ShopDemo` sample first.
+
+**Done when**
+- The full setup works with a real model, and time and cost are noted.
+- Card numbers are compared with `sample/ecommerce-full-check.sql`. The target is 95% correct.
+- What the provider received matches the preview.
+
+## P1: before a paid release
+
+### 9. Make refresh safe for slow databases
+
+**Problem.** Cards are read one at a time across all databases, so one that is offline delays the rest. The documented pause
+after three timeouts does not exist, and results are saved only at the end.
+
+**Where.** `DashboardService.RefreshAsync`, `RefreshTimer`.
+
+**Done when**
+- Databases refresh independently, with at most two queries at once in each.
+- After a failed connection, the remaining cards of that database are not each tried in turn.
+- A card that times out three times in a row is left out of the timer until someone refreshes it by hand, and says so.
+- Results are saved as each database finishes.
+
+### 10. Run all tests on every push
+
+**Problem.** There is no CI, and the PostgreSQL, MySQL and MariaDB tests are skipped without servers.
+
+**Done when**
+- GitHub Actions builds and runs all tests, with SQL Server, PostgreSQL, MySQL and MariaDB.
+- A skipped database test fails the run.
+- Known vulnerable packages fail the run, and package versions are locked.
+
+### 11. Access per database
+
+**Problem.** Every Editor can choose any connected database and read it through a card.
+
+**Done when**
+- An administrator chooses which databases each Editor may use. The check is in the services, not only on the pages.
+- An upgrade keeps today's access.
+- Losing access stops new cards. What happens to existing cards is decided and written down.
+
+### 12. Share totals without rows
+
+**Problem.** Sharing a card also shares up to 1,000 rows and the query.
+
+**Done when**
+- The owner chooses "totals only" or "totals and rows" for each share, and totals only is the default for new ones.
+- Rows and query are refused by the service for a person with totals only, not just hidden.
+
+### 13. Audit log
+
+**Done when**
+- Sign-ins (good and failed), user, role, password, sharing, connection and AI setting changes are recorded with who and when.
+- No passwords, keys or data values are recorded.
+- Administrators can read and filter it in the app. Nobody can edit it there. Old entries are removed after a set time.
+
+### 14. Stronger consent for logins that can write
+
+**Problem.** SQL Server has no read-only session as a second safety net, so the login's rights matter most there.
+
+**Done when**
+- A server administrator login needs a typed confirmation, not only a tick box.
+- The dashboard keeps reminding administrators while such a login is in use.
+- The rights are checked again from time to time, not only when connecting.
+
+### 15. Monthly AI spending limit
+
+**Problem.** Any Editor can send unlimited requests on the owner's key.
+
+**Done when**
+- An administrator can set a monthly limit. It is checked before each request.
+- Requests to a model with no known price are counted by number, so they cannot pass unnoticed.
+- The message says who can raise the limit.
+
+### 16. Alerts and a daily digest
+
+**Problem.** People must open the app to learn that something is late. This is the most valuable missing feature.
+
+**Needs you.** Choose the channel: email through your own mail server, or Teams or Slack.
+
+**Done when**
+- Each person can choose a daily summary, and an alert when a card starts to need attention.
+- Messages hold titles and totals, never rows.
+- The same problem is not sent again and again. A failed delivery is shown to the administrator.
+
+### 17. Export rows to CSV
+
+**Done when**
+- The rows of a card can be saved as CSV, with the date filter applied, and it says when the list was cut at 1,000.
+- Text starting with `=`, `+`, `-` or `@` cannot run as a formula in Excel.
+- The permissions of task 12 apply, and exports are in the audit log.
+
+### 18. Transfer a card to another owner
+
+**Problem.** When an owner leaves, nobody else can change or share their cards.
+
+**Done when**
+- An administrator can move one card, or all cards of a person, to another Editor.
+- Switching off an account that owns cards offers this.
+
+### 19. Backup and restore
+
+**Problem.** Saved secrets do not open on another computer, and there is no backup button.
+
+**Done when**
+- An administrator can make a backup and restore it on the same or another computer.
+- Passwords and keys are left out. After a move the app asks for them again and keeps the cards.
+- Needs task 3.
+
+### 20. Keep a card live while it is edited
+
+**Problem.** Pressing Edit takes the card off everyone's dashboard until it is approved again.
+
+**Done when**
+- The last approved version stays visible and keeps refreshing during an edit.
+- Approving replaces it. Cancelling changes nothing.
+
+### 21. Do not draw an unfinished month as a crash
+
+**Problem.** The current month is drawn like a finished one, so sales seem to fall to zero.
+
+**Done when**
+- The unfinished period is dotted, or left off the line and shown as text.
+- The trend sentence still uses finished months only.
+
+### 22. Sign the installer
+
+**Needs you.** A certificate. Options are in [03](03-architecture.md#packaging) and depend on your country.
+
+**Done when** the installer and the app are signed and `build.ps1 -SignTool` is used for releases.
+
+## P2: improvements
+
+### 23. Compact dashboard controls
+
+**Done when** the first card is visible without scrolling on a 375 by 812 phone, and refresh, dates and kinds share one bar.
+
+### 24. Simpler menu
+
+**Done when** Databases, Tables and links, AI settings and Users sit under one Settings entry, and "Add a card" and
+"Suggest cards" are one page with two choices.
+
+### 25. Shorter first setup
+
+**Done when** a new administrator sees up to three confident cards to approve before being asked for details, and can refine later.
+
+### 26. Clearer wording and sign-in return
+
+**Done when**
+- "Correct" becomes "Looks right, add it" everywhere, Help included.
+- After sign-in the page first asked for opens. Only addresses inside the app are accepted.
+
+### 27. Show the history of a card
+
+**Problem.** 90 days of results are stored but never shown.
+
+**Done when** an attention card shows how its count or amount moved, without new queries.
+
+### 28. Harden sign-in
+
+**Problem.** Bad tries for a name delay the real person, by up to 30 seconds each, and an unknown name answers faster than a known one.
+
+**Done when** tries are also limited by address, waiting tries are capped, and both cases take the same time.
+
+### 29. Dark mode
+
+**Done when** the app follows the system setting, a person can override it, and contrast meets WCAG AA in both.
+
+## P3: product direction
+
+### 30. Assign, snooze and mark as handled
+
+Turns a list of problems into finished work. **Decide:** where this is kept, since the app never writes to the business
+database, and how a row is recognised between refreshes.
+
+### 31. Niche, name and templates
+
+**Decide:** the first kind of customer (suggestion: wholesalers or e-commerce on SQL Server), a more specific name, and
+which popular systems get ready-made cards. Consider selling through IT consultants and accountants.
+
+### 32. Decide on MySQL and MariaDB for the first release
+
+Their guard uses the least proven parser. **Decide:** hold them back, mark them as a preview, or invest in more guard tests.
