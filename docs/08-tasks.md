@@ -24,7 +24,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | Done |
 | 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | Done |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
-| 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | To do |
+| 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | Done |
 | 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | To do |
 | 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | To do |
 | 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
@@ -279,6 +279,9 @@ limit is still finished, so the bill can be a little higher. Removing a database
 - The rows of a card can be saved as CSV, with the date filter applied, and it says when the list was cut at 1,000.
 - Text starting with `=`, `+`, `-` or `@` cannot run as a formula in Excel.
 - The permissions of task 12 apply, and exports are in the audit log.
+
+**Result (28 December 2026).** "Save as CSV" on a card's page saves its rows for the chosen dates, and warns when there are more than
+1,000. Text that Excel could run as a formula gets a leading apostrophe. A person with totals only is refused by the service.
 
 ### 18. Transfer a card to another owner
 

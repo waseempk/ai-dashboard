@@ -98,7 +98,7 @@ public sealed class AiCall
     public string Outcome { get; set; } = "";
 }
 
-public enum AuditKind { SignIn, People, Sharing, Databases, Ai }
+public enum AuditKind { SignIn, People, Sharing, Databases, Ai, Export }
 
 /// <summary>Who did what and when. Never a password, a key or a value from a connected database.</summary>
 public sealed class AuditEntry

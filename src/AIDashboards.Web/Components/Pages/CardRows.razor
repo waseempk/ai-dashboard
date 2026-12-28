@@ -4,6 +4,7 @@
 @inject DashboardService Dashboard
 @inject NavigationManager Navigation
 @inject ICurrentUser Current
+@inject IJSRuntime Browser
 
 <PageTitle>@(_data?.Card.Definition.Title ?? "Card")</PageTitle>
 
@@ -97,7 +98,12 @@ else
                 <h2>@(rows.Truncated ? $"First {rows.Rows.Count:N0} rows" : $"{rows.Rows.Count:N0} rows")</h2>
                 <MudTextField @bind-Value="_search" Placeholder="Search" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense"
                               Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width:18rem" />
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" OnClick="ExportAsync" Disabled="_loading">Save as CSV</MudButton>
             </div>
+            @if (_exported is not null)
+            {
+                <MudAlert Severity="@(_exportCut ? Severity.Warning : Severity.Success)" Dense="true" Class="mb-2">@_exported</MudAlert>
+            }
             <MudTable Breakpoint="Breakpoint.None" Items="rows.Rows" Dense="true" Hover="true" Striped="true" Elevation="0" Filter="Matches">
                 <HeaderContent>
                     @for (var i = 0; i < rows.Columns.Count; i++)
@@ -159,6 +165,33 @@ else
 
     private Me? _me;
     private string? _limitError;
+    private string? _exported;
+    private bool _exportCut;
+
+    private CardDates? Dates => DatePeriods.Range(Selected, DashboardService.Today(), Day(From), Day(To));
+
+    // What the search box hides is in the file too.
+    private async Task ExportAsync()
+    {
+        _loading = true;
+        try
+        {
+            var file = await Dashboard.ExportAsync(Id, Dates);
+            using var stream = new DotNetStreamReference(new MemoryStream(file.Data));
+            await Browser.InvokeVoidAsync("saveFile", file.Name, stream);
+            (_exportCut, _exported) = (file.Cut, file.Cut
+                ? $"Saved the first {file.Rows:N0} rows only. There are more: choose a shorter period to get them all."
+                : $"Saved {file.Rows:N0} rows.");
+        }
+        catch (InvalidOperationException error)
+        {
+            (_exportCut, _exported) = (true, error.Message);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
 
     private string Selected => Period ?? DatePeriods.Today;
 
@@ -170,13 +203,14 @@ else
     protected override async Task OnParametersSetAsync()
     {
         _loading = true;
+        _exported = null;
         _me = await Current.GetAsync();
         await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
-        _data = await Dashboard.RowsAsync(Id, DatePeriods.Range(Selected, DashboardService.Today(), Day(From), Day(To)));
+        _data = await Dashboard.RowsAsync(Id, Dates);
         _loading = false;
     }
 

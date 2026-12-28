@@ -498,6 +498,20 @@ public sealed class DashboardService(
         }
     }
 
+    /// <summary>The records of a card as a CSV file, for the same people and dates as on its page.</summary>
+    /// <returns>Cut is true when there are more records than the file holds.</returns>
+    public async Task<(string Name, byte[] Data, int Rows, bool Cut)> ExportAsync(int cardId, CardDates? range = null, CancellationToken cancel = default)
+    {
+        await RequireOnDashboardAsync(cardId, rows: true);
+        var me = await current.GetAsync();
+        if (await RowsAsync(cardId, range, cancel) is not { Rows: { } rows, Card: { } card })
+            throw new InvalidOperationException("The records could not be read, so nothing was saved.");
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        Audit.Add(db, me, AuditKind.Export, $"Saved {rows.Rows.Count:N0} records of \"{card.Definition.Title}\" as CSV");
+        await db.SaveChangesAsync(cancel);
+        return (Csv.FileName(card.Definition.Title, Today(), rows.Truncated), Csv.Write(rows), rows.Rows.Count, rows.Truncated);
+    }
+
     /// <summary>Changes one limit of one of the signed-in person's own cards and reads it again. No AI involved.</summary>
     public async Task SetLimitAsync(int cardId, string key, decimal value)
     {

@@ -25,6 +25,39 @@ public sealed class RefreshTimerTests
         Assert.Equal(due, RefreshTimer.Due(minutes, Now.AddMinutes(-ago), Now));
 }
 
+public sealed class CsvTests
+{
+    [Fact]
+    public void Text_cannot_run_as_a_formula_and_numbers_stay_numbers()
+    {
+        var rows = new DetailRows(["Name", "=Total"],
+        [
+            ["=1+1", -5.5m], ["+44 20", 1234.5], ["-5", null], ["@SUM(A1)", 7L], ["\t=1", true], ["＝1", "2026-01-31"],
+            ["Smith, \"Jo\"", "a\nb"], ["Zoë", "plain"],
+        ], false);
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+        try
+        {
+            var data = Csv.Write(rows);
+            Assert.Equal([0xEF, 0xBB, 0xBF], data.Take(3).Select(b => (int)b));
+            Assert.Equal(string.Join("\r\n",
+                "Name,\"'=Total\"", "\"'=1+1\",-5.5", "\"'+44 20\",1234.5", "\"'-5\",", "\"'@SUM(A1)\",7", "\"'\t=1\",True", "\"'＝1\",2026-01-31",
+                "\"Smith, \"\"Jo\"\"\",\"a\nb\"", "Zoë,plain", ""), System.Text.Encoding.UTF8.GetString(data[3..]));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Theory]
+    [InlineData("Unpaid: 30+ days / EUR", false, "Unpaid-30-days-EUR-2026-06-15.csv")]
+    [InlineData("..\\..\\", true, "card-2026-06-15-cut.csv")]
+    public void The_file_name_is_safe(string title, bool cut, string name) =>
+        Assert.Equal(name, Csv.FileName(title, new DateOnly(2026, 6, 15), cut));
+}
+
 /// <summary>The services as the app wires them, over a new app database and a SQL Server test database.</summary>
 public sealed class DashboardServiceTests
 {
@@ -203,6 +236,7 @@ public sealed class DashboardServiceTests
             Assert.Equal((false, null, null), (totals.Card.HasRows, totals.Rows, totals.Error));
             Assert.NotNull(totals.Card.Result);
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.QueryAsync(id, range));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.ExportAsync(id, range));
         }
         await using (var db = app.CreateDbContext()) await db.Cards.ExecuteUpdateAsync(c => c.SetProperty(x => x.State, CardState.CheckMe));
         Assert.DoesNotContain("Say what", (await app.CardAsync(id)).Message);
@@ -214,6 +248,16 @@ public sealed class DashboardServiceTests
         app.Signed = viewer;
         Assert.Equal(15, (await app.Dashboard.RowsAsync(id))!.Value.Rows!.Rows.Count);
         Assert.Contains("SELECT", await app.Dashboard.QueryAsync(id));
+
+        // Orders 2, 4, 6, 8 and 10 are at most ten days old.
+        var file = await app.Dashboard.ExportAsync(id, new CardDates(today.AddDays(-10), today));
+        Assert.Equal((5, false), (file.Rows, file.Cut));
+        Assert.Equal($"Orders-waiting-{today:yyyy-MM-dd}.csv", file.Name);
+        Assert.Equal(6, System.Text.Encoding.UTF8.GetString(file.Data).Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+        app.Signed = admin;
+        var said = Assert.Single((await new AuditService(app, app).ListAsync(AuditKind.Export)).Entries);
+        Assert.Equal((sam.Id, "Saved 5 records of \"Orders waiting\" as CSV"), (said.UserId, said.What));
+        app.Signed = viewer;
 
         // Taking it off their own dashboard leaves the owner's.
         await app.Dashboard.RemoveAsync(id);

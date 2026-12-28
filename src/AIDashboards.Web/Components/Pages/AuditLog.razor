@@ -7,7 +7,7 @@
 <PageTitle>Audit log</PageTitle>
 
 <PageHead Title="Audit log">
-    <Lead>Who signed in, and who changed people, sharing, databases or AI settings. It cannot be edited here. Entries are removed after @Audit.DaysKept days.</Lead>
+    <Lead>Who signed in, and who changed people, sharing, databases or AI settings, and who exported records. It cannot be edited here. Entries are removed after @Audit.DaysKept days.</Lead>
 </PageHead>
 
 <div class="date-filter" role="group" aria-label="Show">
@@ -67,7 +67,7 @@ else
     private static readonly (AuditKind, string)[] Kinds =
     [
         (AuditKind.SignIn, "Sign-in"), (AuditKind.People, "People"), (AuditKind.Sharing, "Sharing"),
-        (AuditKind.Databases, "Databases"), (AuditKind.Ai, "AI settings"),
+        (AuditKind.Databases, "Databases"), (AuditKind.Ai, "AI settings"), (AuditKind.Export, "Exports"),
     ];
 
     private List<AuditEntry>? _entries;
