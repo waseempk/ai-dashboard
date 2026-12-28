@@ -66,6 +66,7 @@ builder.Services.AddScoped<ConnectionService>();
 builder.Services.AddScoped<AiSettingsService>();
 builder.Services.AddScoped<ReviewService>();
 builder.Services.AddScoped<AuditService>();
+builder.Services.AddScoped<BackupService>();
 builder.Services.AddHostedService<RefreshTimer>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>

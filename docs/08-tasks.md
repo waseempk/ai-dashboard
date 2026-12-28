@@ -26,7 +26,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
 | 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | Done |
 | 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | Done |
-| 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | To do |
+| 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | Done |
 | 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
 | 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
@@ -303,6 +303,11 @@ totals only. Every move is in the audit log.
 - An administrator can make a backup and restore it on the same or another computer.
 - Passwords and keys are left out. After a move the app asks for them again and keeps the cards.
 - Needs task 3.
+
+**Result (28 December 2026).** **Backup** saves everything as one file without database passwords and AI keys, and restores it on this
+or another computer. A file is checked first, what was there is kept as a copy, and everybody signs in again. On the same
+computer the saved passwords keep working; on another one the app asks for them and the cards are there. The file does hold
+totals and people's sign-in passwords as hashes, which the page says.
 
 ### 20. Keep a card live while it is edited
 

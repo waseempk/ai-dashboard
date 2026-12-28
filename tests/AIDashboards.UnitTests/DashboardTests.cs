@@ -67,20 +67,26 @@ public sealed class DashboardServiceTests
         public Me Signed { get; set; } = new(1, "admin", UserRole.Admin);
         public Task<Me> GetAsync() => Task.FromResult(Signed);
         public AccountService Accounts { get; }
-        private readonly string _file = Path.Combine(Path.GetTempPath(), $"aid-app-{Guid.NewGuid():N}.db");
+        private readonly string _folder = Directory.CreateTempSubdirectory("aid-app-").FullName;
+        private string _file => Path.Combine(_folder, "app.db");
+        public string[] Files(string pattern) => Directory.GetFileSystemEntries(_folder, pattern);
 
         public SqlServerDatabase Database { get; } = new(withSample: false);
         public ConnectionService Connections { get; }
         public DashboardService Dashboard { get; }
         public ReviewService Reviews { get; }
+        public AiSettingsService Ai { get; }
+        public BackupService Backups { get; }
 
         public App()
         {
             var protection = new EphemeralDataProtectionProvider();
             Accounts = new AccountService(this, new LoginThrottle());
             Connections = new ConnectionService(this, protection, this);
-            Dashboard = new DashboardService(this, protection, new AppPaths(Path.GetTempPath()), NullLogger<DashboardService>.Instance, this);
-            Reviews = new ReviewService(this, Connections, new AiSettingsService(this, protection, this), Dashboard, this);
+            Dashboard = new DashboardService(this, protection, new AppPaths(_folder), NullLogger<DashboardService>.Instance, this);
+            Ai = new AiSettingsService(this, protection, this);
+            Reviews = new ReviewService(this, Connections, Ai, Dashboard, this);
+            Backups = new BackupService(this, protection, new AppPaths(_folder), this);
         }
 
         public AppDbContext CreateDbContext() =>
@@ -132,7 +138,7 @@ public sealed class DashboardServiceTests
         public void Dispose()
         {
             SqliteConnection.ClearAllPools();
-            File.Delete(_file);
+            Directory.Delete(_folder, recursive: true);
             Database.Dispose();
         }
     }
@@ -437,6 +443,110 @@ public sealed class DashboardServiceTests
         await app.Accounts.ChangeAsync(admin, ann.Id, UserRole.Editor, false);
         Assert.NotNull(await app.Dashboard.TransferAsync([live], ann.Id));
         Assert.Contains((await new AuditService(app, app).ListAsync(AuditKind.Sharing)).Entries, e => e.What == "Moved \"Live\" from ann to bob");
+    }
+
+    [SqlServerFact]
+    public async Task A_backup_has_no_secrets_and_brings_everything_back_here_or_elsewhere()
+    {
+        const string secret = "Pa55-of-the-database", key = "sk-key-of-the-owner";
+        using var app = new App();
+        await app.StartAsync();
+        var admin = app.Signed;
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+        await app.Ai.SaveAsync("claude", "", key, true);
+        await app.Connections.SaveAsync("postgres", new AIDashboards.Db.ServerSettings("127.0.0.1", "Shop", "reader", secret, true, 1),
+            LoginRights.ReadOnly, "", 1);
+        string stamp;
+        await using (var db = app.CreateDbContext()) stamp = (await db.Users.SingleAsync()).Stamp;
+
+        app.Signed = new Me(1, "editor", UserRole.Editor);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Backups.MakeAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Backups.RestoreAsync(Stream.Null));
+        app.Signed = admin;
+        var (name, data) = await app.Backups.MakeAsync();
+        Assert.EndsWith(".aidbackup", name);
+        // Not readable, and not the encrypted form either: every such text starts with these letters.
+        var text = System.Text.Encoding.Latin1.GetString(data);
+        Assert.Contains("reader", text);
+        foreach (var hidden in new[] { secret, key, "CfDJ8" }) Assert.DoesNotContain(hidden, text);
+
+        // Here: what happened since is undone, and the saved password and key still work.
+        await app.Dashboard.RemoveAsync(id);
+        await app.Accounts.AddAsync(admin, "later", "later", "another-password", UserRole.Admin);
+        Assert.Null(await app.Backups.RestoreAsync(new MemoryStream(data)));
+        Assert.Equal(15L, (await app.CardAsync(id)).Result!.ItemCount);
+        await app.Dashboard.RefreshAsync();
+        Assert.Equal(ResultStatus.Ok, (await app.CardAsync(id)).Status);
+        Assert.Equal("admin", Assert.Single(await app.Accounts.ListAsync()).UserName);
+        Assert.NotNull(await app.Accounts.CheckAsync("admin", "a-test-password"));
+        await using (var db = app.CreateDbContext()) Assert.NotEqual(stamp, (await db.Users.SingleAsync()).Stamp);
+        var shop = (await app.Connections.ListAsync()).Single(c => c.Name == "Shop").Id;
+        Assert.True((await app.Connections.EditAsync(shop)).HasPassword);
+        Assert.NotNull(await app.Ai.ProviderAsync());
+        Assert.Single(app.Files("app.db.before-restore-*"));
+        Assert.Empty(Directory.GetFileSystemEntries(app.Files("backup-work").Single()));
+
+        // On another computer, with other encryption keys: the cards are there, the secrets are asked for.
+        using var other = new App();
+        await using (var db = other.CreateDbContext()) await AppDatabase.UpgradeAsync(db);
+        await other.Accounts.CreateFirstAsync("temporary", "a-test-password");
+        Assert.Null(await other.Backups.RestoreAsync(new MemoryStream(data)));
+        Assert.Equal(15L, (await other.CardAsync(id)).Result!.ItemCount);
+        var edit = await other.Connections.EditAsync(shop);
+        Assert.Equal(("127.0.0.1", "reader", false), (edit.Settings!.Server, edit.Settings.User, edit.HasPassword));
+        Assert.Null(await other.Ai.ProviderAsync());
+        Assert.False((await other.Ai.GetAsync()).HasKey);
+        var lost = await other.ProposeAsync("Lost", connection: shop);
+        await using (var db = other.CreateDbContext())
+        {
+            (await db.Cards.SingleAsync(c => c.Id == lost)).State = CardState.Confirmed;
+            db.Add(new CardVersion { CardId = lost, DefinitionJson = (await other.CardAsync(id)).Definition.ToJson(), ConfirmedUtc = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        await other.Dashboard.RefreshAsync();
+        Assert.Contains("password of this database is not saved here", (await other.CardAsync(lost)).Message);
+    }
+
+    [SqlServerFact]
+    public async Task A_file_that_is_not_a_good_backup_changes_nothing()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var (_, data) = await app.Backups.MakeAsync();
+        async Task<byte[]> ChangedAsync(string sql)
+        {
+            var file = Path.GetTempFileName();
+            await File.WriteAllBytesAsync(file, data);
+            await using (var connection = new SqliteConnection($"Data Source={file};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
+            }
+            var changed = await File.ReadAllBytesAsync(file);
+            File.Delete(file);
+            return changed;
+        }
+
+        var damaged = data.ToArray();
+        Array.Fill(damaged, (byte)7, 5000, damaged.Length - 6000);
+        foreach (var bad in new[]
+                 {
+                     [], System.Text.Encoding.ASCII.GetBytes("not a database at all, only some text"), damaged, data[..(data.Length / 2)],
+                     await ChangedAsync("PRAGMA application_id = 5"),
+                     await ChangedAsync("CREATE TRIGGER t AFTER INSERT ON Users BEGIN DELETE FROM Cards; END"),
+                     await ChangedAsync("UPDATE Connections SET ProtectedSettings = 'nonsense'"),
+                 })
+            Assert.Contains("not a backup", await app.Backups.RestoreAsync(new MemoryStream(bad)));
+        Assert.Contains("newer version", await app.Backups.RestoreAsync(new MemoryStream(
+            await ChangedAsync("INSERT INTO __EFMigrationsHistory VALUES ('29990101000000_Later', '99')"))));
+        Assert.Contains("no administrator", await app.Backups.RestoreAsync(new MemoryStream(await ChangedAsync("UPDATE Users SET Active = 0"))));
+
+        Assert.Empty(app.Files("app.db.before-restore-*"));
+        Assert.NotNull(await app.Connections.LatestAnalysisAsync());
+        Assert.Empty(Directory.GetFileSystemEntries(app.Files("backup-work").Single()));
     }
 
     [SqlServerFact]

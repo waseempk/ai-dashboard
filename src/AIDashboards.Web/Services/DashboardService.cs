@@ -52,7 +52,7 @@ public sealed class DashboardService(
 {
     /// <summary>Held only while the app's own data is saved, never while a database is read.</summary>
     private static readonly SemaphoreSlim Writing = new(1, 1);
-    private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
+    private readonly IDataProtector _protector = protection.CreateProtector(ConnectionService.ProtectorPurpose);
 
     public async Task<bool> HasConnectionAsync()
     {
@@ -235,7 +235,8 @@ public sealed class DashboardService(
         catch (Exception error) when (error is not OperationCanceledException)
         {
             logger.LogWarning("Database {Database} could not be read: {Error}", connection.Id, error.GetType().Name);
-            return All(Unread);
+            return All(HasNoPassword(connection)
+                ? "The password of this database is not saved here. An administrator can type it under Databases." : Unread);
         }
         finally
         {
@@ -512,7 +513,7 @@ public sealed class DashboardService(
         await using var db = await factory.CreateDbContextAsync(cancel);
         Audit.Add(db, me, AuditKind.Export, $"Saved {rows.Rows.Count:N0} records of \"{card.Definition.Title}\" as CSV");
         await db.SaveChangesAsync(cancel);
-        return (Csv.FileName(card.Definition.Title, Today(), rows.Truncated), Csv.Write(rows), rows.Rows.Count, rows.Truncated);
+        return (Csv.FileName(card.Definition.Title, Today(), rows.Truncated), Csv.Write(rows with { Columns = rows.Columns.Select(Display.Heading).ToList() }), rows.Rows.Count, rows.Truncated);
     }
 
     /// <summary>Changes one limit of one of the signed-in person's own cards and reads it again. No AI involved.</summary>
@@ -821,6 +822,10 @@ public sealed class DashboardService(
     private static CardVersion Latest(Card card) => card.Versions.OrderByDescending(v => v.Id).First();
 
     private static CardDefinition Current(Card card) => CardDefinition.Parse(Latest(card).DefinitionJson);
+
+    /// <summary>As after restoring a backup on another computer.</summary>
+    private bool HasNoPassword(Connection connection) => connection.DbType != "sqlite" &&
+        JsonSerializer.Deserialize<ServerSettings>(_protector.Unprotect(connection.ProtectedSettings)) is { User: not null, Password: null or "" };
 
     private IDatabaseProvider Provider(Connection connection) => connection.DbType == "sqlite"
         ? new SqliteProvider(_protector.Unprotect(connection.ProtectedSettings))

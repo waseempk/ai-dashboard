@@ -24,7 +24,8 @@ public sealed record ConnectionEdit(
 public sealed class ConnectionService(
     IDbContextFactory<AppDbContext> factory, IDataProtectionProvider protection, ICurrentUser current)
 {
-    private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
+    public const string ProtectorPurpose = "connection-settings";
+    private readonly IDataProtector _protector = protection.CreateProtector(ProtectorPurpose);
 
     /// <summary>The databases the signed-in person may use.</summary>
     public async Task<List<ConnectionInfo>> ListAsync()

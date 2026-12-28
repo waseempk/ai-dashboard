@@ -1,0 +1,97 @@
+@page "/backup"
+@attribute [Authorize(Roles = "Admin")]
+@inject BackupService Backups
+@inject IJSRuntime Browser
+@inject NavigationManager Navigation
+
+<PageTitle>Backup</PageTitle>
+
+<PageHead Title="Backup">
+    <Lead>Keep a copy of your cards, people and settings, or move them to another computer.</Lead>
+</PageHead>
+
+@if (_message is not null)
+{
+    <MudAlert Severity="_severity" Class="mb-3">@_message</MudAlert>
+}
+
+<section class="panel narrow">
+    <h2>Make a backup</h2>
+    <p>
+        The file has all cards and their totals, people, sharing, settings and the audit log. It does <strong>not</strong> have
+        your database passwords or AI keys. It does hold business figures, and people's sign-in passwords in scrambled form,
+        so keep it somewhere safe.
+    </p>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="MakeAsync" Disabled="_busy">Save a backup</MudButton>
+</section>
+
+<section class="panel narrow">
+    <h2>Restore a backup</h2>
+    <p>
+        This replaces everything in the app. Everybody has to sign in again, with the names and passwords from the backup.
+        What is here now is kept as a copy in the app's data folder.
+    </p>
+    <p>
+        On another computer the app cannot know your database passwords and AI key. Type them again under Databases and AI
+        settings afterwards. The cards are kept.
+    </p>
+    <InputFile OnChange="Choose" accept=".aidbackup" aria-label="Backup file" disabled="@_busy" />
+    @if (_file is not null)
+    {
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Error" DropShadow="false" OnClick="RestoreAsync" Disabled="_busy">
+                @(_busy ? "Restoring…" : "Replace everything with this backup")
+            </MudButton>
+        </div>
+    }
+</section>
+
+@code {
+    private bool _busy;
+    private string? _message;
+    private Severity _severity;
+    private IBrowserFile? _file;
+
+    private void Choose(InputFileChangeEventArgs chosen) => (_file, _message) = (chosen.File, null);
+
+    private async Task MakeAsync()
+    {
+        _busy = true;
+        try
+        {
+            var (name, data) = await Backups.MakeAsync();
+            using var stream = new DotNetStreamReference(new MemoryStream(data));
+            await Browser.InvokeVoidAsync("saveFile", name, stream);
+            (_message, _severity) = ($"Saved as {name}.", Severity.Success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RestoreAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (_file!.Size > BackupService.MaximumBytes)
+            {
+                (_message, _severity) = ("That file is too large to be a backup of this app.", Severity.Error);
+                return;
+            }
+            await using var upload = _file.OpenReadStream(BackupService.MaximumBytes);
+            if (await Backups.RestoreAsync(upload) is { } problem)
+            {
+                (_message, _severity) = ($"{problem} Nothing was changed.", Severity.Error);
+                return;
+            }
+            // This sign-in has ended too.
+            Navigation.NavigateTo("/login", forceLoad: true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

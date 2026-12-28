@@ -110,7 +110,7 @@ else
                     {
                         var index = i;
                         <MudTh Class="@(IsMoney(rows, index) ? "number" : null)">
-                            <MudTableSortLabel SortBy="Column(index)">@Heading(rows.Columns[index])</MudTableSortLabel>
+                            <MudTableSortLabel SortBy="Column(index)">@Display.Heading(rows.Columns[index])</MudTableSortLabel>
                         </MudTh>
                     }
                 </HeaderContent>
@@ -239,13 +239,6 @@ else
         row.Any(v => Display.Cell(v).Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
 
     // "ord.OrderNumber" is "Order number"; a bare "Name" keeps the word that says whose.
-    private static string Heading(string column)
-    {
-        var dot = column.IndexOf('.');
-        var leaf = dot < 0 || column[(dot + 1)..] == "Name" ? column : column[(dot + 1)..];
-        return Display.Capital(RuleText.Words(leaf));
-    }
-
     private static string Tone(DashboardCard card) =>
         card.Result is { } result && !result.NeedsAttention() ? "clear"
         : card.Definition.Category is CardCategory.OverdueMoney or CardCategory.OverdueWork ? "overdue"

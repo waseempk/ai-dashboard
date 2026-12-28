@@ -60,6 +60,14 @@ public static class Display
 
     public static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
+    /// <summary>A column of the records in words.</summary>
+    public static string Heading(string column)
+    {
+        var dot = column.IndexOf('.');
+        var leaf = dot < 0 || column[(dot + 1)..] == "Name" ? column : column[(dot + 1)..];
+        return Capital(RuleText.Words(leaf));
+    }
+
     public static string Cell(object? value) => value switch
     {
         null => "",
