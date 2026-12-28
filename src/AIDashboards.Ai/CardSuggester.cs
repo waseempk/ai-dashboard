@@ -41,13 +41,14 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     /// <summary>Exactly what would be sent, so the owner can read it first.</summary>
-    public static AiRequest CardsRequest(SchemaPayload schema, IReadOnlyDictionary<string, List<string>>? answers = null, string ownerText = "", string business = "",
+    public static AiRequest CardsRequest(SchemaPayload schema,
+        IReadOnlyDictionary<(string Topic, string Object), List<string>>? remembered = null, string ownerText = "", string business = "",
         string checklist = "")
     {
         var task = ownerText.Length == 0 ? "propose cards." : "create the one card the owner describes, or say what is missing. Return no other card.";
         var user = $"""
             Task: {task}
-            Already confirmed by the owner: {JsonSerializer.Serialize(answers ?? new Dictionary<string, List<string>>())}
+            Already confirmed by the owner: {JsonSerializer.Serialize(Sendable(schema, remembered))}
             Owner's request (may be empty): {ownerText}
             Business context (may be empty): {business}
             {(checklist.Length == 0 ? "" : $"<checklist>\n{checklist}\n</checklist>\n")}<database_schema>
@@ -56,6 +57,36 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
             """;
         return new AiRequest("Suggest cards", Prompts.ProposeCards, user, Prompts.CardsSchema);
     }
+
+    private const string Private = "answered, values kept private";
+
+    /// <summary>
+    /// The remembered answers as they may be sent. Picked values are data from the owner's tables, so one is
+    /// included only when the schema already holds it with permission. The app applies the answers itself.
+    /// </summary>
+    private static Dictionary<string, List<string>> Sendable(SchemaPayload schema,
+        IReadOnlyDictionary<(string Topic, string Object), List<string>>? remembered)
+    {
+        var sent = new Dictionary<string, List<string>>();
+        foreach (var ((topic, about), answer) in remembered ?? new Dictionary<(string, string), List<string>>())
+        {
+            if (topic == "link") sent[$"{topic} {about}"] = answer;
+            else if (topic.StartsWith("values:", StringComparison.Ordinal))
+                sent[$"{topic} {about}"] = answer.All(v => schema.Holds(about, v)) ? answer : [Private];
+            // Anything else is a setting of the app.
+        }
+        return sent;
+    }
+
+    /// <summary>An earlier card can name values that were sent with a permission since withdrawn.</summary>
+    private static AiCard Sendable(SchemaPayload schema, AiCard card) => card with
+    {
+        Questions = card.Questions.Select(q => q with
+        {
+            Suggested = q.Suggested?.Where(v => schema.Column(q.Column[(q.Column.LastIndexOf('.') + 1)..]) is { } found &&
+                schema.Holds($"{found.Table.Name}.{found.Column.Name}", v)).ToList(),
+        }).ToList(),
+    };
 
     public static (AiRequest Request, Dictionary<string, string> Ids) SelectionRequest(
         DatabaseStructure structure, IEnumerable<AnalysedTable> analysed)
@@ -121,10 +152,9 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         IReadOnlyDictionary<(string Topic, string Object), List<string>> remembered,
         string ownerText = "", AiCard? previous = null, CancellationToken cancel = default)
     {
-        var answers = remembered.ToDictionary(a => $"{a.Key.Topic} {a.Key.Object}", a => a.Value);
-        var request = CardsRequest(schema, answers, ownerText);
+        var request = CardsRequest(schema, remembered, ownerText);
         if (previous is not null)
-            request = request with { User = $"{request.User}\nThe card the owner wants changed:\n{JsonSerializer.Serialize(previous, Web)}" };
+            request = request with { User = $"{request.User}\nThe card the owner wants changed:\n{JsonSerializer.Serialize(Sendable(schema, previous), Web)}" };
 
         return await FinishAsync(request, await AskAsync(request, cancel), schema, links, context, remembered, cancel);
     }
@@ -138,8 +168,7 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         IReadOnlyDictionary<(string Topic, string Object), List<string>> remembered, CancellationToken cancel = default,
         string business = "", string checklist = "", IProgress<SuggestProgress>? progress = null)
     {
-        var request = CardsRequest(schema, remembered.ToDictionary(a => $"{a.Key.Topic} {a.Key.Object}", a => a.Value),
-            business: business, checklist: checklist);
+        var request = CardsRequest(schema, remembered, business: business, checklist: checklist);
         var left = new Budget(MaximumRequests);
         // When the main request fails there is no use in paying for the other one to finish.
         using var other = CancellationTokenSource.CreateLinkedTokenSource(cancel);

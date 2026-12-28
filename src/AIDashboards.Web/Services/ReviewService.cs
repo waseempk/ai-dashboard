@@ -92,7 +92,7 @@ public sealed class ReviewService(
         var remembered = await AnswersAsync(db, work.Connection.Id);
         var candidates = work.Analysis.Tables.Count(t => t.LeftOut is null);
         return new SuggestScreen(
-            CardSuggester.CardsRequest(work.Payload(), remembered.ToDictionary(a => $"{a.Key.Item1} {a.Key.Item2}", a => a.Value), ownerText, business, checklist),
+            CardSuggester.CardsRequest(work.Payload(), remembered, ownerText, business, checklist),
             candidates > TableRanker.MaximumChosen ? CardSuggester.SelectionRequest(work.Structure, work.Analysis.Tables).Request : null,
             candidates,
             (work.Values ?? [])

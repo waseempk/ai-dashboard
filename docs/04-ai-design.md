@@ -57,7 +57,8 @@ Row counts and dates are used **only inside the app**. They are not sent to the 
 |---|---|
 | Table, column and schema names, types, nullability, keys, links | Yes, after the first preview |
 | The user's typed card request, fix text and table names | Yes |
-| Status values | Only with permission, per column |
+| Status values | Only with permission |
+| Values the owner picked in an earlier answer | Only when that request already holds them with permission. Otherwise the AI is told the question was answered, not how. |
 | Database comments, view definitions | No |
 | Row counts, date ranges, rows, totals | No |
 | Passwords, connection strings, server names | No |

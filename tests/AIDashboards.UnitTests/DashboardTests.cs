@@ -218,6 +218,79 @@ public sealed class DashboardServiceTests
         Assert.Equal(15, Assert.Single(await app.Dashboard.LoadAsync()).Result!.ItemCount);
     }
 
+    [Fact]
+    public void A_saved_password_only_goes_where_it_was_given_for()
+    {
+        var saved = new AIDashboards.Db.ServerSettings("db1", "Shop", "reader", "secret", false, 1433);
+        var typed = saved with { Password = null };
+        string? Used(AIDashboards.Db.ServerSettings settings, AIDashboards.Db.ServerSettings? old) =>
+            ConnectionService.WithSavedPassword(settings, old) is { } used ? used.Password ?? "none" : null;
+
+        Assert.Equal("secret", Used(typed with { Server = "DB1", Database = "Other" }, saved));
+        Assert.Equal("new", Used(typed with { Server = "db2", Password = "new" }, saved));
+        Assert.Equal("none", Used(typed with { User = null }, saved));
+        Assert.Null(Used(typed with { Server = "db2" }, saved));
+        Assert.Null(Used(typed with { Port = 1434 }, saved));
+        Assert.Null(Used(typed with { User = "sa" }, saved));
+        Assert.Null(Used(typed with { TrustServerCertificate = true }, saved));
+        Assert.Null(Used(typed, null));
+        // Checking the certificate from now on is safer, not riskier.
+        Assert.Equal("secret", Used(typed, saved with { TrustServerCertificate = true }));
+    }
+
+    [SqlServerFact]
+    public async Task A_connection_can_be_edited_and_keeps_its_cards()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var card = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(card);
+        await app.Connections.ShareValuesAsync(true);
+        var id = (await app.Connections.CurrentAsync())!.Id;
+        const string password = "First-Pass-1!", changed = "Second-Pass-2!";
+        var login = $"aidash_edit_{Guid.NewGuid():N}";
+        app.Database.Sql($"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'; CREATE USER [{login}] FOR LOGIN [{login}]; GRANT SELECT TO [{login}]");
+        try
+        {
+            var typed = app.Database.Settings(login);
+            Assert.Null(await app.Connections.CompleteAsync(id, typed));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => app.Connections.UpdateAsync(id, typed, false, "", 1));
+            await app.Connections.UpdateAsync(id, typed with { Password = password }, false, "", 4);
+
+            var edit = await app.Connections.EditAsync(id);
+            Assert.Equal((login, null, true, 4), (edit.Settings!.User, edit.Settings.Password, edit.HasPassword, edit.YearStartMonth));
+            Assert.Equal(password, (await app.Connections.CompleteAsync(id, typed))!.Password);
+
+            // The case this is for: the password is changed on the server, then in the app.
+            SqlServerDatabase.ClearPools();
+            app.Database.Sql($"ALTER LOGIN [{login}] WITH PASSWORD = '{changed}'");
+            await app.Dashboard.RefreshAsync();
+            Assert.Equal(ResultStatus.Failed, (await app.CardAsync(card)).Status);
+            await app.Connections.UpdateAsync(id, typed with { Password = changed }, false, "", 4);
+            await app.Dashboard.RefreshAsync();
+            var shown = await app.CardAsync(card);
+            Assert.Equal((ResultStatus.Ok, 15L), (shown.Status, shown.Result!.ItemCount));
+            Assert.True(await app.Connections.SharesValuesAsync());
+
+            // Another database keeps the card, shows no number for it and asks again before sending names.
+            await app.Connections.UpdateAsync(id, app.Database.Settings() with { Database = "tempdb" }, true, "", 4);
+            await app.Dashboard.RefreshAsync();
+            Assert.Equal((ResultStatus.NeedsFix, null), ((await app.CardAsync(card)).Status, (await app.CardAsync(card)).Result));
+            Assert.Null(await app.Connections.SharesValuesAsync());
+            Assert.Equal("tempdb", Assert.Single(await app.Connections.ListAsync()).Name);
+
+            app.Signed = new Me(1, "editor", UserRole.Editor);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.EditAsync(id));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.CompleteAsync(id, typed));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.UpdateAsync(id, typed, false, "", 1));
+        }
+        finally
+        {
+            SqlServerDatabase.ClearPools();
+            app.Database.Sql($"DROP USER [{login}]; DROP LOGIN [{login}]");
+        }
+    }
+
     [SqlServerFact]
     public async Task A_saved_profile_and_a_hand_added_link_do_not_stop_suggestions()
     {
@@ -232,6 +305,22 @@ public sealed class DashboardServiceTests
         var screen = await app.Reviews.PrepareAsync(business: "a shop");
         Assert.Contains("Business context (may be empty): a shop", screen.Cards.User);
         Assert.Equal("Online shop", (await app.Connections.ProfileAsync())!.SystemType);
+    }
+
+    [SqlServerFact]
+    public async Task Picked_values_are_sent_only_while_the_administrator_allows_it()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.AnswerAsync(id, "q1", ["NEW"], []);
+        async Task<string> SentAsync() => (await app.Reviews.PrepareAsync()).Cards.User;
+
+        Assert.DoesNotContain("NEW", await SentAsync());
+        await app.Connections.ShareValuesAsync(true);
+        Assert.Contains("\"values:waiting Orders.Status\":[\"NEW\"]", await SentAsync());
+        await app.Connections.ShareValuesAsync(false);
+        Assert.DoesNotContain("NEW", await SentAsync());
     }
 
     [SqlServerFact]

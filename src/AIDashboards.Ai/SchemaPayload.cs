@@ -20,6 +20,12 @@ public sealed class SchemaPayload
     /// <summary>The values that were sent for a column, or null.</summary>
     public List<ValueOption>? Values(string table, string column) => _values.GetValueOrDefault((table, column));
 
+    /// <summary>Whether this payload already holds the value, which it does only with the owner's permission.</summary>
+    /// <param name="column">The table and column, as an answer is remembered: "Orders.Status".</param>
+    public bool Holds(string column, string value) =>
+        _columns.Values.Any(c => $"{c.Table.Name}.{c.Column.Name}" == column &&
+                                 Values(c.Table.Name, c.Column.Name) is { } held && held.Any(v => v.Value == value));
+
     public SchemaPayload(DatabaseStructure structure, IEnumerable<string> chosen, IEnumerable<Link> links,
         IReadOnlyDictionary<(string, string), List<ValueOption>>? values = null)
     {

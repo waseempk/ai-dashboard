@@ -2,12 +2,18 @@ using System.Text.Json;
 using AIDashboards.Ai;
 using AIDashboards.Data;
 using AIDashboards.Db;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIDashboards.Web.Services;
 
 public sealed record ConnectionInfo(int Id, string Name, string DbType, bool CanWrite);
+
+/// <summary>A saved connection as its form shows it. The password is never part of it.</summary>
+/// <param name="Settings">Null when the saved details cannot be opened, as after a move to another computer.</param>
+public sealed record ConnectionEdit(
+    int Id, string Name, string DbType, ServerSettings? Settings, bool HasPassword, string TimeZone, int YearStartMonth);
 
 /// <summary>The connected databases. Their settings are only ever stored encrypted.</summary>
 public sealed class ConnectionService(
@@ -64,6 +70,75 @@ public sealed class ConnectionService(
         await db.SaveChangesAsync();
         await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connection.Id));
         await transaction.CommitAsync();
+    }
+
+    private ServerSettings? Saved(Connection connection)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ServerSettings>(_protector.Unprotect(connection.ProtectedSettings));
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<Connection> EditableAsync(AppDbContext db, int id) =>
+        await db.Connections.SingleOrDefaultAsync(c => c.Id == id && c.DbType != "sqlite")
+        ?? throw new InvalidOperationException("That database is no longer connected.");
+
+    public async Task<ConnectionEdit> EditAsync(int connectionId)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var connection = await EditableAsync(db, connectionId);
+        var saved = Saved(connection);
+        return new ConnectionEdit(connection.Id, connection.Name, connection.DbType, saved is null ? null : saved with { Password = null },
+            !string.IsNullOrEmpty(saved?.Password), connection.TimeZone, connection.FinancialYearStartMonth);
+    }
+
+    /// <summary>
+    /// What was typed, with the saved password when none was. Null when the password has to be typed again: the saved
+    /// one only goes to the server, port and login it was given for, with the server's identity checked as before.
+    /// </summary>
+    public static ServerSettings? WithSavedPassword(ServerSettings typed, ServerSettings? saved)
+    {
+        if (typed.User is null || !string.IsNullOrEmpty(typed.Password)) return typed;
+        var same = saved is not null && typed.User == saved.User && typed.Port == saved.Port &&
+                   typed.Server.Equals(saved.Server, StringComparison.OrdinalIgnoreCase) &&
+                   (saved.TrustServerCertificate || !typed.TrustServerCertificate);
+        return same ? typed with { Password = saved!.Password } : null;
+    }
+
+    public async Task<ServerSettings?> CompleteAsync(int connectionId, ServerSettings typed)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        return WithSavedPassword(typed, Saved(await EditableAsync(db, connectionId)));
+    }
+
+    public static bool SamePlace(ServerSettings a, ServerSettings b) => a.Port == b.Port && a.Database == b.Database &&
+        a.Server.Equals(b.Server, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Changes a connection to tested details. Its cards, links, answers and sharing stay.</summary>
+    public async Task UpdateAsync(int connectionId, ServerSettings typed, bool canWrite, string timeZone, int yearStartMonth)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var connection = await EditableAsync(db, connectionId);
+        var saved = Saved(connection);
+        var settings = WithSavedPassword(typed, saved) ?? throw new InvalidOperationException("Type the password again.");
+        if (saved is null || !SamePlace(settings, saved))
+        {
+            var names = await db.Connections.Where(c => c.Id != connectionId).Select(c => c.Name).ToListAsync();
+            connection.Name = names.Contains(settings.Database) ? $"{settings.Database} on {settings.Server}" : settings.Database;
+            // Leave to send status names was given for what the old database holds.
+            db.Answers.RemoveRange(db.Answers.Where(a => a.ConnectionId == connectionId && a.Topic == ShareTopic));
+        }
+        connection.ProtectedSettings = _protector.Protect(JsonSerializer.Serialize(settings));
+        (connection.CanWrite, connection.TimeZone, connection.FinancialYearStartMonth) = (canWrite, timeZone, yearStartMonth);
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Forgets a database, with its cards on everyone's dashboard.</summary>
