@@ -37,7 +37,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | Done |
 | 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | Done |
 | 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | Done |
-| 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
+| 29 | [Dark mode](#29-dark-mode) | UX | Low | Done |
 | | **P3: product direction** | | | |
 | 30 | [Assign, snooze and mark as handled](#30-assign-snooze-and-mark-as-handled) | Idea | | Needs you |
 | 31 | [Niche, name and templates](#31-niche-name-and-templates) | Idea | | Needs you |
@@ -396,6 +396,9 @@ made-up or switched-off name takes as long as a real one. Guessing from many add
 ### 29. Dark mode
 
 **Done when** the app follows the system setting, a person can override it, and contrast meets WCAG AA in both.
+
+**Result (28 December 2026).** The app follows the computer. Under Your account a person can choose light or dark, kept in that browser. Text contrast was
+measured in both looks on every page except the first setup and the step-by-step card builder, and met AA.
 
 ## P3: product direction
 
