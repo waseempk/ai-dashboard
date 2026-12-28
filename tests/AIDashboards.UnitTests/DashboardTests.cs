@@ -391,6 +391,55 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task Cards_of_somebody_who_left_move_to_another_editor()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var admin = app.Signed;
+        var database = (await app.Connections.CurrentAsync())!;
+        foreach (var (name, role) in new[] { ("ann", UserRole.Editor), ("bob", UserRole.Editor), ("sam", UserRole.Viewer) })
+            Assert.Null(await app.Accounts.AddAsync(admin, name, name, "another-password", role));
+        var users = (await app.Accounts.ListAsync()).ToDictionary(u => u.UserName, u => new Me(u.Id, u.UserName, u.Role));
+        var (ann, bob, sam) = (users["ann"], users["bob"], users["sam"]);
+        await app.Connections.SetAccessAsync(ann.Id, database.Id, true);
+        var live = await app.ProposeAsync("Live", owner: ann.Id);
+        var waiting = await app.ProposeAsync("Waiting", owner: ann.Id);
+        app.Signed = ann;
+        await app.Reviews.ConfirmAsync(live);
+        await app.Dashboard.SaveSectionAsync("Orders");
+        await app.Dashboard.PlaceAsync(live, "Orders", 0);
+        await app.Dashboard.ShareAsync(new Dictionary<int, Dictionary<int, bool>> { [live] = new() { [sam.Id] = true } });
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.TransferAsync([live], bob.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.OwnedAsync());
+
+        app.Signed = admin;
+        Assert.Equal([(live, "Live", ann.Id), (waiting, "Waiting", ann.Id)], (await app.Dashboard.OwnedAsync()).Select(c => (c.Id, c.Title, c.OwnerId)));
+        // A viewer could not manage them, and bob could not see them without the database.
+        Assert.NotNull(await app.Dashboard.TransferAsync([live], sam.Id));
+        Assert.Contains($"may not use {database.Name}", await app.Dashboard.TransferAsync([live, waiting], bob.Id));
+        Assert.All(await app.Dashboard.OwnedAsync(), c => Assert.Equal(ann.Id, c.OwnerId));
+
+        await app.Connections.SetAccessAsync(bob.Id, database.Id, true);
+        Assert.Null(await app.Dashboard.TransferAsync([live, waiting], bob.Id));
+        app.Signed = bob;
+        var moved = Assert.Single(await app.Dashboard.LoadAsync());
+        Assert.Equal((true, true, "Orders"), (moved.Mine, moved.CanReview, moved.Section));
+        Assert.Equal("Waiting", Assert.Single((await app.Reviews.PendingAsync()).Cards).Definition.Title);
+        await app.Reviews.ConfirmAsync(waiting);
+        Assert.True(Assert.Single(await app.Dashboard.ShareRowsAsync(), r => r.CardId == live).With[sam.Id]);
+
+        // Ann sees the totals only, and can no longer change it.
+        app.Signed = ann;
+        var left = Assert.Single(await app.Dashboard.LoadAsync(), c => c.Id == live);
+        Assert.Equal((false, false, "bob"), (left.Mine, left.HasRows, left.SharedBy));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ReopenAsync(live));
+        app.Signed = admin;
+        await app.Accounts.ChangeAsync(admin, ann.Id, UserRole.Editor, false);
+        Assert.NotNull(await app.Dashboard.TransferAsync([live], ann.Id));
+        Assert.Contains((await new AuditService(app, app).ListAsync(AuditKind.Sharing)).Entries, e => e.What == "Moved \"Live\" from ann to bob");
+    }
+
+    [SqlServerFact]
     public async Task An_upgrade_keeps_the_databases_people_could_use()
     {
         using var app = new App();

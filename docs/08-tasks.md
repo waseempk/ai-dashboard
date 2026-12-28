@@ -25,7 +25,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | Done |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
 | 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | Done |
-| 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | To do |
+| 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | Done |
 | 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | To do |
 | 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
 | 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
@@ -290,6 +290,10 @@ limit is still finished, so the bill can be a little higher. Removing a database
 **Done when**
 - An administrator can move one card, or all cards of a person, to another Editor.
 - Switching off an account that owns cards offers this.
+
+**Result (28 December 2026).** Users shows how many cards each person owns, with **Move** for one card or all of them; switching off an
+account that owns cards opens it. The new owner must be allowed to use the database. Sharing stays, and the old owner keeps the
+totals only. Every move is in the audit log.
 
 ### 19. Backup and restore
 

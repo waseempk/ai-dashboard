@@ -140,7 +140,7 @@ public sealed class Card
     public int Id { get; set; }
     public int ConnectionId { get; set; }
     public CardState State { get; set; }
-    /// <summary>Who made it. Only they can change it or share it.</summary>
+    /// <summary>Who made it, or got it from an administrator. Only they can change it or share it.</summary>
     public int OwnerId { get; set; }
     public List<CardPlace> Places { get; set; } = [];
     /// <summary>The AI's proposal with its questions and the answers so far.</summary>

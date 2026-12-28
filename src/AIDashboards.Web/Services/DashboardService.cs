@@ -38,6 +38,9 @@ public sealed record DashboardCard(
 /// <summary>A card its owner can share, and who has it now: true with its records, false with the totals only.</summary>
 public sealed record ShareRow(int CardId, string Title, Dictionary<int, bool> With);
 
+/// <summary>A card and who owns it, for moving it to somebody else.</summary>
+public sealed record OwnedCard(int Id, string Title, int OwnerId, int ConnectionId);
+
 public sealed record CardDates(DateOnly? From, DateOnly? To);
 
 public sealed class DashboardService(
@@ -751,13 +754,64 @@ public sealed class DashboardService(
                     there.WithRows = withRows;
                     continue;
                 }
-                db.CardPlaces.Add(new CardPlace { CardId = card.Id, UserId = id, Section = section, WithRows = withRows });
-                var names = Names(users[id].SectionsJson);
-                if (section.Length > 0 && !names.Contains(section))
-                    users[id].SectionsJson = JsonSerializer.Serialize(names.Append(section));
+                Place(db, card, users[id], section, withRows);
             }
         }
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Every card with its owner, also those still waiting for approval. Titles only, no numbers.</summary>
+    public async Task<List<OwnedCard>> OwnedAsync()
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var cards = await db.Cards.AsNoTracking().Include(c => c.Versions).Where(c => c.State != CardState.Removed)
+            .OrderBy(c => c.Id).ToListAsync();
+        return cards.Select(c => new OwnedCard(c.Id, Current(c).Title, c.OwnerId, c.ConnectionId)).ToList();
+    }
+
+    /// <summary>
+    /// Gives cards to another person who makes cards, all of them or none. They come with their sharing. The old owner
+    /// keeps the totals on their dashboard, and the new owner decides about the rest.
+    /// </summary>
+    /// <returns>Null when done, otherwise why not.</returns>
+    public async Task<string?> TransferAsync(IReadOnlyCollection<int> cardIds, int toUserId)
+    {
+        var me = await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var to = await db.Users.SingleOrDefaultAsync(u => u.Id == toUserId);
+        if (to is not { Active: true, Role: >= UserRole.Editor }) return "Choose somebody who can sign in and make cards.";
+        var cards = await db.Cards.Include(c => c.Places).Include(c => c.Versions)
+            .Where(c => cardIds.Contains(c.Id) && c.OwnerId != toUserId && c.State != CardState.Removed).ToListAsync();
+        if (cards.Count == 0) return "There is nothing to move.";
+
+        // Otherwise the cards would be hidden from their new owner.
+        var allowed = await Access.Databases(db, new Me(to.Id, to.UserName, to.Role)).ToListAsync();
+        var missing = cards.Select(c => c.ConnectionId).Distinct().Except(allowed).ToList();
+        if (missing.Count > 0)
+            return $"{to.UserName} may not use {string.Join(" and ", await db.Connections.Where(c => missing.Contains(c.Id)).Select(c => c.Name).ToListAsync())}. " +
+                   "Tick it for them first.";
+
+        var names = await db.Users.ToDictionaryAsync(u => u.Id, u => u.UserName);
+        foreach (var card in cards)
+        {
+            var from = card.OwnerId;
+            var old = card.Places.FirstOrDefault(p => p.UserId == from);
+            if (old is not null) old.WithRows = false;
+            if (card.Places.All(p => p.UserId != to.Id)) Place(db, card, to, old?.Section ?? "", withRows: false);
+            card.OwnerId = to.Id;
+            Audit.Add(db, me, AuditKind.Sharing, $"Moved \"{Current(card).Title}\" from {names.GetValueOrDefault(from, "nobody")} to {to.UserName}");
+        }
+        await db.SaveChangesAsync();
+        return null;
+    }
+
+    /// <summary>Puts a card on somebody's dashboard, in a section of the same name as where it was.</summary>
+    private static void Place(AppDbContext db, Card card, AppUser user, string section, bool withRows)
+    {
+        db.CardPlaces.Add(new CardPlace { CardId = card.Id, UserId = user.Id, Section = section, WithRows = withRows });
+        var names = Names(user.SectionsJson);
+        if (section.Length > 0 && !names.Contains(section)) user.SectionsJson = JsonSerializer.Serialize(names.Append(section));
     }
 
     public static DateOnly Today(string timeZone = "") => DateOnly.FromDateTime(string.IsNullOrEmpty(timeZone)
