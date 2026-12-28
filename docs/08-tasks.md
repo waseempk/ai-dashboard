@@ -18,7 +18,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | | **P1: before a paid release** | | | |
 | 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | Done |
 | 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | Needs you |
-| 11 | [Access per database](#11-access-per-database) | Security | Medium | To do |
+| 11 | [Access per database](#11-access-per-database) | Security | Medium | Done |
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
 | 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
 | 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
@@ -207,6 +207,11 @@ a changed package were seen to fail. **Needs you:** push the branch, so that the
 - An administrator chooses which databases each Editor may use. The check is in the services, not only on the pages.
 - An upgrade keeps today's access.
 - Losing access stops new cards. What happens to existing cards is decided and written down.
+
+**Result (28 December 2026).** Administrators tick databases for each person under Users; every service checks it through
+`Access.cs`. A new Editor or database starts with none, and an upgrade ticks what Editors could use before. Losing access
+hides a person's own cards on that database from them, without deleting them, and stops new ones. People they had shared a
+card with keep it, and it keeps refreshing.
 
 ### 12. Share totals without rows
 

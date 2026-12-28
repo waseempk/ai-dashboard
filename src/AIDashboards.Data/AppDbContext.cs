@@ -21,6 +21,13 @@ public sealed class AppUser
     public int? ConnectionId { get; set; }
 }
 
+/// <summary>A database an administrator lets a person use. Administrators need none: they may use all.</summary>
+public sealed class ConnectionAccess
+{
+    public int UserId { get; set; }
+    public int ConnectionId { get; set; }
+}
+
 /// <summary>A card on one person's dashboard, and where they put it.</summary>
 public sealed class CardPlace
 {
@@ -143,6 +150,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<CardPlace> CardPlaces => Set<CardPlace>();
     public DbSet<Connection> Connections => Set<Connection>();
+    public DbSet<ConnectionAccess> ConnectionAccess => Set<ConnectionAccess>();
     public DbSet<Card> Cards => Set<Card>();
     public DbSet<CardResultRow> Results => Set<CardResultRow>();
     public DbSet<SchemaSnapshot> Snapshots => Set<SchemaSnapshot>();
@@ -161,6 +169,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<Card>().HasMany(c => c.Places).WithOne().HasForeignKey(p => p.CardId);
         model.Entity<CardPlace>().HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId);
         model.Entity<CardPlace>().HasIndex(p => new { p.UserId, p.CardId }).IsUnique();
+        model.Entity<ConnectionAccess>().HasKey(a => new { a.UserId, a.ConnectionId });
+        model.Entity<ConnectionAccess>().HasOne<AppUser>().WithMany().HasForeignKey(a => a.UserId);
+        model.Entity<ConnectionAccess>().HasOne<Connection>().WithMany().HasForeignKey(a => a.ConnectionId);
         model.Entity<AppUser>().HasIndex(u => u.UserName).IsUnique();
     }
 }

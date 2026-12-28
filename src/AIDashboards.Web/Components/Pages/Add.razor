@@ -5,6 +5,7 @@
 @inject AiSettingsService Settings
 @inject ConnectionService Connections
 @inject NavigationManager Navigation
+@inject ICurrentUser Current
 @implements IDisposable
 
 <PageTitle>Add a card</PageTitle>
@@ -67,7 +68,10 @@ else if (_ready)
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        if (await Connections.CurrentAsync() is null or { DbType: "sqlite" })
+        var connection = await Connections.CurrentAsync();
+        if (connection is null && !(await Current.GetAsync()).IsAdmin)
+            _problem = ("An administrator has not chosen a database for you yet.", "/", "Back to today");
+        else if (connection is null or { DbType: "sqlite" })
             _problem = ("The sample business has ready-made cards only. Connect your own database to add more.", "/connect", "Connect");
         else if (await Connections.LatestAnalysisAsync() is null)
             _problem = ("The database has not been studied yet.", "/analyse", "Study it");

@@ -40,12 +40,11 @@ public sealed class ReviewService(
 
     private Task<Me> EditorAsync() => current.RequireAsync(UserRole.Editor);
 
-    /// <summary>One of the signed-in person's own cards. Nobody can change another's.</summary>
+    /// <summary>One of the signed-in person's own cards, on a database they may use. Nobody can change another's.</summary>
     private async Task<Card> OwnAsync(AppDbContext db, int cardId, CancellationToken cancel = default)
     {
         var me = await EditorAsync();
-        return await db.Cards.Include(c => c.Versions)
-                   .SingleOrDefaultAsync(c => c.Id == cardId && c.OwnerId == me.Id && c.State != CardState.Removed, cancel)
+        return await Access.Own(db, me).Include(c => c.Versions).SingleOrDefaultAsync(c => c.Id == cardId, cancel)
                ?? throw new UnauthorizedAccessException("That card is not yours to change.");
     }
 
@@ -189,8 +188,8 @@ public sealed class ReviewService(
         var me = await EditorAsync();
         var id = (await connections.CurrentAsync())?.Id;
         await using var db = await factory.CreateDbContextAsync();
-        var cards = await db.Cards.AsNoTracking().Include(c => c.Versions)
-            .Where(c => c.State == CardState.Proposed && c.OwnerId == me.Id).OrderBy(c => c.Id).ToListAsync();
+        var cards = await Access.Own(db, me).AsNoTracking().Include(c => c.Versions)
+            .Where(c => c.State == CardState.Proposed).OrderBy(c => c.Id).ToListAsync();
         var leftOut = await db.Connections.AsNoTracking().Where(c => c.Id == id).Select(c => c.LeftOutJson).FirstOrDefaultAsync();
         return (cards.Select(Read).ToList(), ReadLeftOut(leftOut));
     }

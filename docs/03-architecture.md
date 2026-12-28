@@ -206,6 +206,7 @@ Either way Windows may warn until the app earns reputation.
 Asked for by the owner; teams and roles were out of scope in the first brief.
 
 - **Users.** Viewer, Editor, Admin. Services check the signed-in person on every call, not only the pages. A card has an owner; only they change or share it. `CardPlace` holds each person's section and order. A sign-in ends when the account is switched off or its password or role changes. Upgrading makes the old single account `admin`.
+- **Access per database.** `ConnectionAccess` lists the databases a person may use; administrators may use all. `Access.cs` holds the rule and every service uses it. A new database or Editor starts with none, and an upgrade gave each Editor the databases connected at the time. Losing access stops new cards and hides the person's own cards from it, without deleting them; people they shared a card with keep it and it keeps refreshing. A shared card needs no access: sharing is its owner's decision.
 - **Sharing** puts a card on chosen people's dashboards. They see the same results, read with the app's database login.
 - **Several databases.** Each card reads one. No query joins two.
 - **AI.** A full round of suggestions is three requests: attention analyst, trends analyst, reviewer. The reviewer gets the same names and the proposals, no rows or results. The app's own checks still decide.

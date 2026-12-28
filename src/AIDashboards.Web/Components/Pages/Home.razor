@@ -18,7 +18,11 @@ else if (_cards.Count == 0 && _me is { IsAdmin: false })
 {
     <section class="panel empty">
         <h1>Nothing on your dashboard yet</h1>
-        @if (_me.CanEdit)
+        @if (_me.CanEdit && _connection is null)
+        {
+            <p>An administrator has not chosen a database for you yet. Cards others share with you appear here too.</p>
+        }
+        else if (_me.CanEdit)
         {
             <p>Describe a card, or ask what your data supports. Cards others share with you appear here too.</p>
             <div class="actions">

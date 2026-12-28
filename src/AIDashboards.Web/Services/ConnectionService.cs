@@ -21,10 +21,13 @@ public sealed class ConnectionService(
 {
     private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
 
+    /// <summary>The databases the signed-in person may use.</summary>
     public async Task<List<ConnectionInfo>> ListAsync()
     {
+        var me = await current.GetAsync();
         await using var db = await factory.CreateDbContextAsync();
-        return await db.Connections.AsNoTracking().OrderBy(c => c.Id)
+        var allowed = Access.Databases(db, me);
+        return await db.Connections.AsNoTracking().Where(c => allowed.Contains(c.Id)).OrderBy(c => c.Id)
             .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.CanWrite)).ToListAsync();
     }
 
@@ -42,7 +45,31 @@ public sealed class ConnectionService(
     {
         var me = await current.RequireAsync(UserRole.Editor);
         await using var db = await factory.CreateDbContextAsync();
+        if (!await Access.Databases(db, me).ContainsAsync(connectionId))
+            throw new UnauthorizedAccessException("You may not use that database.");
         await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connectionId));
+    }
+
+    /// <summary>Who was let into which database. Administrators are not in it: they may use all.</summary>
+    public async Task<HashSet<(int UserId, int ConnectionId)>> AccessAsync()
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        return (await db.ConnectionAccess.AsNoTracking().ToListAsync()).Select(a => (a.UserId, a.ConnectionId)).ToHashSet();
+    }
+
+    /// <summary>Lets a person use a database, or stops them. It counts from their next click.</summary>
+    public async Task SetAccessAsync(int userId, int connectionId, bool allowed)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var there = db.ConnectionAccess.Where(a => a.UserId == userId && a.ConnectionId == connectionId);
+        if (!allowed) await there.ExecuteDeleteAsync();
+        else if (!await there.AnyAsync())
+        {
+            db.ConnectionAccess.Add(new ConnectionAccess { UserId = userId, ConnectionId = connectionId });
+            await db.SaveChangesAsync();
+        }
     }
 
     /// <summary>Saves a tested connection beside the others. The sample business makes way for real data.</summary>
@@ -161,6 +188,7 @@ public sealed class ConnectionService(
         await db.Snapshots.Where(s => s.ConnectionId == id).ExecuteDeleteAsync();
         await db.AiCalls.Where(c => c.ConnectionId == id).ExecuteDeleteAsync();
         await db.Answers.Where(a => a.ConnectionId == id).ExecuteDeleteAsync();
+        await db.ConnectionAccess.Where(a => a.ConnectionId == id).ExecuteDeleteAsync();
         await db.Connections.Where(c => c.Id == id).ExecuteDeleteAsync();
     }
 

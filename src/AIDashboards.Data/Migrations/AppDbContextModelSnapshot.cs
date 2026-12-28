@@ -316,6 +316,21 @@ namespace AIDashboards.Data.Migrations
                     b.ToTable("Connections");
                 });
 
+            modelBuilder.Entity("AIDashboards.Data.ConnectionAccess", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ConnectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "ConnectionId");
+
+                    b.HasIndex("ConnectionId");
+
+                    b.ToTable("ConnectionAccess");
+                });
+
             modelBuilder.Entity("AIDashboards.Data.SchemaSnapshot", b =>
                 {
                     b.Property<int>("Id")
@@ -399,6 +414,21 @@ namespace AIDashboards.Data.Migrations
                     b.HasOne("AIDashboards.Data.Card", null)
                         .WithMany("Versions")
                         .HasForeignKey("CardId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AIDashboards.Data.ConnectionAccess", b =>
+                {
+                    b.HasOne("AIDashboards.Data.Connection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AIDashboards.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

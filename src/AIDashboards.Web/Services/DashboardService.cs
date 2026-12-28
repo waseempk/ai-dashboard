@@ -338,9 +338,11 @@ public sealed class DashboardService(
         await using var db = await factory.CreateDbContextAsync();
         var places = await db.CardPlaces.AsNoTracking().Where(p => p.UserId == me.Id).ToDictionaryAsync(p => p.CardId, cancel);
         var mine = places.Keys.ToList();
+        var allowed = Access.Databases(db, me);
         // A card its owner took back to edit is off every dashboard until it is approved again.
         var cards = await db.Cards.AsNoTracking().Include(c => c.Versions)
             .Where(c => mine.Contains(c.Id) && c.State != CardState.Removed && c.State != CardState.Proposed &&
+                        (c.OwnerId != me.Id || allowed.Contains(c.ConnectionId)) &&
                         (only == null || c.Id == only)).ToListAsync();
         var databases = await db.Connections.AsNoTracking().ToDictionaryAsync(c => c.Id, cancel);
         var owners = await db.Users.AsNoTracking()
@@ -493,8 +495,7 @@ public sealed class DashboardService(
         var me = await current.RequireAsync(UserRole.Editor);
         await using (var db = await factory.CreateDbContextAsync())
         {
-            var card = await db.Cards.Include(c => c.Versions)
-                           .SingleOrDefaultAsync(c => c.Id == cardId && c.OwnerId == me.Id && c.State != CardState.Removed)
+            var card = await Access.Own(db, me).Include(c => c.Versions).SingleOrDefaultAsync(c => c.Id == cardId)
                        ?? throw new UnauthorizedAccessException("That card is not yours to change.");
             var definition = Limits.With(Current(card), key, value)
                 ?? throw new InvalidOperationException("That number cannot be used.");
@@ -561,7 +562,9 @@ public sealed class DashboardService(
     {
         var me = await current.GetAsync();
         await using var db = await factory.CreateDbContextAsync();
-        if (!await db.CardPlaces.AnyAsync(p => p.UserId == me.Id && p.CardId == cardId))
+        var allowed = Access.Databases(db, me);
+        if (!await db.Cards.AnyAsync(c => c.Id == cardId && c.Places.Any(p => p.UserId == me.Id) &&
+                                          (c.OwnerId != me.Id || allowed.Contains(c.ConnectionId))))
             throw new UnauthorizedAccessException("That card is not on your dashboard.");
     }
 
@@ -685,8 +688,8 @@ public sealed class DashboardService(
     {
         var me = await current.RequireAsync(UserRole.Editor);
         await using var db = await factory.CreateDbContextAsync();
-        var cards = await db.Cards.AsNoTracking().Include(c => c.Versions).Include(c => c.Places)
-            .Where(c => c.OwnerId == me.Id && c.State != CardState.Removed && c.State != CardState.Proposed)
+        var cards = await Access.Own(db, me).AsNoTracking().Include(c => c.Versions).Include(c => c.Places)
+            .Where(c => c.State != CardState.Proposed)
             .OrderBy(c => c.Id).ToListAsync();
         return cards.Select(c => new ShareRow(c.Id, Current(c).Title,
             c.Places.Where(p => p.UserId != me.Id).Select(p => p.UserId).ToHashSet())).ToList();
@@ -702,8 +705,7 @@ public sealed class DashboardService(
         await using var db = await factory.CreateDbContextAsync();
         var users = await db.Users.Where(u => u.Active && u.Id != me.Id).ToDictionaryAsync(u => u.Id);
         var ids = wanted.Keys.ToList();
-        var cards = await db.Cards.Include(c => c.Places)
-            .Where(c => ids.Contains(c.Id) && c.OwnerId == me.Id && c.State != CardState.Removed).ToListAsync();
+        var cards = await Access.Own(db, me).Include(c => c.Places).Where(c => ids.Contains(c.Id)).ToListAsync();
         foreach (var card in cards)
         {
             var section = card.Places.FirstOrDefault(p => p.UserId == me.Id)?.Section ?? "";

@@ -244,7 +244,10 @@ else
     {
         if (!firstRender) return;
         _admin = (await Current.GetAsync()).IsAdmin;
-        if (await Connections.CurrentAsync() is null or { DbType: "sqlite" })
+        var connection = await Connections.CurrentAsync();
+        if (connection is null && !_admin)
+            _problem = ("An administrator has not chosen a database for you yet.", null, null);
+        else if (connection is null or { DbType: "sqlite" })
             _problem = ("Connect your own database first.", _admin ? "/connect" : null, "Connect");
         else if (!(await Settings.GetAsync()).HasKey)
             _problem = (_admin ? "Add your AI key to get suggestions." : "An administrator needs to add the AI key first.",

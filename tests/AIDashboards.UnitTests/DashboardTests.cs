@@ -6,6 +6,8 @@ using AIDashboards.Web.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AIDashboards.UnitTests;
@@ -64,7 +66,7 @@ public sealed class DashboardServiceTests
         }
 
         /// <summary>A suggestion as the AI step leaves it, with its question answered.</summary>
-        public async Task<int> ProposeAsync(string title, string table = "Orders", int? connection = null)
+        public async Task<int> ProposeAsync(string title, string table = "Orders", int? connection = null, int owner = 1)
         {
             var definition = new CardDefinition
             {
@@ -81,8 +83,8 @@ public sealed class DashboardServiceTests
             var card = new Card
             {
                 ConnectionId = connection ?? (await db.Connections.SingleAsync()).Id,
-                OwnerId = 1,
-                Places = [new CardPlace { UserId = 1 }],
+                OwnerId = owner,
+                Places = [new CardPlace { UserId = owner }],
                 State = CardState.Proposed,
                 ReviewJson = JsonSerializer.Serialize(new CardReview(new AiCard(), [question], [], [])),
                 Versions = [new CardVersion { DefinitionJson = definition.ToJson() }],
@@ -198,6 +200,92 @@ public sealed class DashboardServiceTests
         Assert.Empty(await app.Dashboard.LoadAsync());
         app.Signed = admin;
         Assert.Single(await app.Dashboard.LoadAsync());
+    }
+
+    [SqlServerFact]
+    public async Task An_editor_uses_only_the_databases_an_administrator_ticked()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var admin = app.Signed;
+        var database = (await app.Connections.CurrentAsync())!.Id;
+        Assert.Null(await app.Accounts.AddAsync(admin, "Eve", "Eve", "another-password", UserRole.Editor));
+        Assert.Null(await app.Accounts.AddAsync(admin, "Sam", "Sam", "another-password", UserRole.Viewer));
+        var users = await app.Accounts.ListAsync();
+        var editor = new Me(users.Single(u => u.UserName == "eve").Id, "Eve", UserRole.Editor);
+        var viewer = new Me(users.Single(u => u.UserName == "sam").Id, "Sam", UserRole.Viewer);
+
+        // A new editor starts with none.
+        app.Signed = editor;
+        Assert.Empty(await app.Connections.ListAsync());
+        Assert.Null(await app.Connections.CurrentAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.SelectAsync(database));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.SetAccessAsync(editor.Id, database, true));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Connections.AccessAsync());
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => app.Reviews.PrepareAsync());
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => app.Connections.StructureAsync());
+
+        app.Signed = admin;
+        await app.Connections.SetAccessAsync(editor.Id, database, true);
+        await app.Connections.SetAccessAsync(editor.Id, database, true);
+        var live = await app.ProposeAsync("Live", owner: editor.Id);
+        var waiting = await app.ProposeAsync("Waiting", owner: editor.Id);
+        app.Signed = editor;
+        await app.Connections.SelectAsync(database);
+        Assert.NotNull(await app.Reviews.PrepareAsync());
+        await app.Reviews.ConfirmAsync(live);
+        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [live] = [viewer.Id] });
+
+        app.Signed = admin;
+        await app.Connections.SetAccessAsync(editor.Id, database, false);
+        app.Signed = editor;
+        Assert.Null(await app.Connections.CurrentAsync());
+        Assert.Empty(await app.Dashboard.LoadAsync());
+        Assert.Null(await app.Dashboard.RowsAsync(live));
+        Assert.Empty(await app.Dashboard.ShareRowsAsync());
+        Assert.Empty((await app.Reviews.PendingAsync()).Cards);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.QueryAsync(live));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.SetLimitAsync(live, "x", 1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Dashboard.RemoveAsync(live));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ReopenAsync(live));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Reviews.ConfirmAsync(waiting));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => app.Reviews.PrepareAsync());
+        // Sharing is refused by leaving it as it was.
+        await app.Dashboard.ShareAsync(new Dictionary<int, HashSet<int>> { [live] = [] });
+
+        // The person it was shared with keeps it, and it is still refreshed.
+        await app.Dashboard.RefreshAsync();
+        app.Signed = viewer;
+        Assert.Equal(15L, (await app.CardAsync(live)).Result!.ItemCount);
+
+        // Nothing was deleted, so access brings it back. A removed database takes its access along.
+        app.Signed = admin;
+        await app.Connections.SetAccessAsync(editor.Id, database, true);
+        app.Signed = editor;
+        Assert.True((await app.CardAsync(live)).Mine);
+        Assert.Single((await app.Reviews.PendingAsync()).Cards);
+        app.Signed = admin;
+        await app.Connections.RemoveAsync(database);
+        Assert.Empty(await app.Connections.AccessAsync());
+    }
+
+    [SqlServerFact]
+    public async Task An_upgrade_keeps_the_databases_people_could_use()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var database = (await app.Connections.CurrentAsync())!.Id;
+        foreach (var (name, role) in new[] { ("editor", UserRole.Editor), ("maker", UserRole.Viewer), ("viewer", UserRole.Viewer) })
+            Assert.Null(await app.Accounts.AddAsync(app.Signed, name, name, "another-password", role));
+        var users = (await app.Accounts.ListAsync()).ToDictionary(u => u.UserName, u => u.Id);
+        await app.ProposeAsync("From when they made cards", owner: users["maker"]);
+
+        await using (var db = app.CreateDbContext())
+        {
+            await db.GetService<IMigrator>().MigrateAsync("TimedOutResults");
+            await db.Database.MigrateAsync();
+        }
+        Assert.Equal([(users["editor"], database), (users["maker"], database)], (await app.Connections.AccessAsync()).Order());
     }
 
     [SqlServerFact]

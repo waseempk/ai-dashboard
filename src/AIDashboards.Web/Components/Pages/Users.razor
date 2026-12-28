@@ -1,6 +1,7 @@
 @page "/users"
 @attribute [Authorize(Roles = "Admin")]
 @inject AccountService Accounts
+@inject ConnectionService Connections
 @inject ICurrentUser Current
 
 <PageTitle>Users</PageTitle>
@@ -16,7 +17,7 @@
 
 <section class="panel">
     <table class="grid">
-        <thead><tr><th>Name</th><th>User name</th><th>Can</th><th>Signs in</th><th>New password</th></tr></thead>
+        <thead><tr><th>Name</th><th>User name</th><th>Can</th><th>Databases</th><th>Signs in</th><th>New password</th></tr></thead>
         <tbody>
             @foreach (var user in _users)
             {
@@ -32,6 +33,28 @@
                                 <option value="@role" selected="@(user.Role == role)">@text</option>
                             }
                         </select>
+                    </td>
+                    <td>
+                        @if (user.Role == UserRole.Admin)
+                        {
+                            <span>All</span>
+                        }
+                        else if (Offered(user) is { Count: > 0 } offered)
+                        {
+                            @foreach (var database in offered)
+                            {
+                                <label style="display:block">
+                                    <input type="checkbox" checked="@_access.Contains((user.Id, database.Id))"
+                                           aria-label="@($"{user.UserName} may use {database.Name}")"
+                                           @onchange="e => AllowAsync(user, database, e.Value is true)" />
+                                    @database.Name
+                                </label>
+                            }
+                        }
+                        else
+                        {
+                            <span class="muted">@(user.Role == UserRole.Editor ? "None connected" : "Shared cards only")</span>
+                        }
                     </td>
                     <td>
                         <label>
@@ -56,6 +79,10 @@
             }
         </tbody>
     </table>
+    <p class="muted">
+        Someone who makes cards can only use the databases ticked here. Without a database, their own cards from it are
+        hidden from them until you tick it again. People they already shared those cards with keep them.
+    </p>
 </section>
 
 <section class="panel narrow">
@@ -85,6 +112,8 @@
     ];
 
     private List<UserInfo> _users = [];
+    private List<ConnectionInfo> _databases = [];
+    private HashSet<(int UserId, int ConnectionId)> _access = [];
     private Me? _me;
     private readonly Dictionary<int, string> _reset = [];
     private string? _name, _userName, _password, _message;
@@ -94,20 +123,36 @@
     protected override async Task OnInitializedAsync()
     {
         _me = await Current.GetAsync();
-        _users = await Accounts.ListAsync();
+        _databases = (await Connections.ListAsync()).Where(c => c.DbType != "sqlite").ToList();
+        await ReadAsync();
+    }
+
+    private async Task ReadAsync() => (_users, _access) = (await Accounts.ListAsync(), await Connections.AccessAsync());
+
+    // Someone who only looks may still have cards from when they made them.
+    private List<ConnectionInfo> Offered(UserInfo user) =>
+        _databases.Where(d => user.Role == UserRole.Editor || _access.Contains((user.Id, d.Id))).ToList();
+
+    private async Task AllowAsync(UserInfo user, ConnectionInfo database, bool allowed)
+    {
+        await Connections.SetAccessAsync(user.Id, database.Id, allowed);
+        await ShowAsync(null, allowed ? $"{user.UserName} may use {database.Name}." : $"{user.UserName} can no longer use {database.Name}.");
     }
 
     private async Task ShowAsync(string? problem, string done)
     {
         (_message, _severity) = problem is null ? (done, Severity.Success) : (problem, Severity.Error);
-        _users = await Accounts.ListAsync();
+        await ReadAsync();
     }
 
     private async Task AddAsync()
     {
         var problem = await Accounts.AddAsync(await Current.GetAsync(), _userName ?? "", _name ?? "", _password ?? "", _role);
         if (problem is null) (_name, _userName, _password) = (null, null, null);
-        await ShowAsync(problem, "Added. Give them the user name and first password.");
+        await ShowAsync(problem, 
+            _role == UserRole.Editor && _databases.Count > 0
+                ? "Added. Give them the user name and first password, and tick the databases they may use."
+                : "Added. Give them the user name and first password.");
     }
 
     private async Task ChangeAsync(UserInfo user, UserRole role, bool active) =>
