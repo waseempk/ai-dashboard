@@ -32,7 +32,9 @@
 
 ### Hundreds of tables
 
-Score = links to other tables + has date columns + row count in a useful range + recent data + name match (invoice, order, ship, stock, customer, product, payment, and the user's language if known). Name match only adds points, so unclear names are not dropped for their names. The top 200 go to the selection call, which returns at most 60. The user can add tables by hand.
+Score = tables that point to it + tables it points to + both at once (a header with lines) + has date columns + row count in a useful range + recent use + name match (invoice, order, ship, stock, customer, product, payment, also in German, French, Spanish and Italian). Name match only adds points, so unclear names are not dropped for their names.
+
+Recent use comes from the newest date in the last 20 rows of each table, future dates aside. It is compared with the newest dates in the same database, not with today, so an old copy ranks like the original. Within three months adds most; more than two years takes points away and the name no longer counts. A table with old dates that used tables point to, such as customers, loses nothing. Without a numeric key or a date the use is unknown, which changes nothing. The top 200 go to the selection call, which returns at most 60. The user can add tables by hand.
 
 Row counts and dates are used **only inside the app**. They are not sent to the AI.
 

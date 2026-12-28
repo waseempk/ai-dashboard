@@ -45,7 +45,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | | **P1: large databases** | | | |
 | 33 | [Ask only about doubtful links](#33-ask-only-about-doubtful-links) | UX | High | Done |
 | 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | Done |
-| 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | To do |
+| 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | Done |
 | 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | To do |
 | 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | To do |
 | 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | To do |
@@ -478,6 +478,11 @@ a place. Names count only in English.
 - Tables at the centre score higher: a header with its lines, and what many others point to.
 - An old table with a good name ranks below a used one with an unclear name.
 - When use cannot be told, the table is not dropped for it.
+
+**Result (28 December 2026).** The newest date in the last 20 rows of each table decides, read through a numeric key, so no extra rights are needed. It is compared with the newest
+dates in the same database. On SQL Server, a test database of 1,000 tables was studied in 2.5 seconds in all, and all 20 used tables with unclear names were
+chosen, above 100 old ones with good names. A table without a numeric key or a date counts as unknown. Business names also count in German, French, Spanish and
+Italian. The check on PostgreSQL, MySQL and MariaDB runs on GitHub and has not run yet.
 
 ### 36. Let the AI see every table name
 

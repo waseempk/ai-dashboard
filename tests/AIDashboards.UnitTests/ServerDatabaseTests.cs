@@ -390,6 +390,7 @@ public sealed class ServerCardTests
                     "Orders.cust_id>Customers?", "Payments.InvoiceId>Invoices",
                 }.Order(),
                 links);
+            LargeDatabaseTests.AssertUsedAboveOld(result);
             Assert.Equal(["cust_id"], result.Links.Where(l => l.Doubtful).Select(l => l.FromColumn));
 
             var saved = JsonSerializer.Serialize(result);

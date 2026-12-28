@@ -6,7 +6,7 @@ public sealed class SampleCompiler(ISqlDialect dialect)
     public const int SampleRows = 1000;
 
     /// <summary>Some recent rows of chosen columns. "Recent" means the highest key, which an index serves.</summary>
-    public CompiledQuery Rows(TableDetail table, IReadOnlyList<string> columns)
+    public CompiledQuery Rows(TableDetail table, IReadOnlyList<string> columns, int rows = SampleRows)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         string Name(string identifier)
@@ -18,7 +18,7 @@ public sealed class SampleCompiler(ISqlDialect dialect)
         var select = string.Join(", ", columns.Select((c, i) => $"{Name("s")}.{Name(c)} AS {Name($"c{i}")}"));
         // Without a single key, sorting could mean reading a whole large table, so any rows are taken.
         var order = table.Key is { } key ? $" ORDER BY {Name("s")}.{Name(key.Name)} DESC" : "";
-        return Finish(select, $"{Source(table, Name)} AS {Name("s")}{order}", SampleRows, names, table);
+        return Finish(select, $"{Source(table, Name)} AS {Name("s")}{order}", rows, names, table);
     }
 
     /// <summary>Of the recent values in one column, how many exist in another table's key, and how many different ones there are.</summary>

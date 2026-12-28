@@ -44,6 +44,41 @@ public sealed class TableRankerTests
 
     [Fact]
     public void Leaves_out_empty_tables() => Assert.Equal("Empty", TableRanker.WhyLeftOut(Make.Table("Invoices", 0)));
+
+    [Fact]
+    public void A_used_table_with_an_unclear_name_ranks_above_an_old_one_with_a_good_name()
+    {
+        ColumnDetail[] columns = [Make.Id(), Make.Day("d"), Make.Int("n")];
+        var used = TableRanker.Score(Make.Table("VBAK", 100, columns), 0, 0, TableUse.Recent);
+        var old = TableRanker.Score(Make.Table("Invoices", 100, columns), 1, 1, TableUse.Old);
+        var unknown = TableRanker.Score(Make.Table("Invoices", 100, columns), 1, 1);
+        Assert.True(used > old, $"{used} {old}");
+        Assert.True(unknown > old);
+        Assert.Equal(unknown, TableRanker.Score(Make.Table("tblRechnungen", 100, columns), 1, 1));
+    }
+
+    [Fact]
+    public void A_header_and_what_many_point_to_rank_higher() =>
+        Assert.True(TableRanker.Score(Make.Table("a"), 1, 1) > TableRanker.Score(Make.Table("a"), 0, 2) &&
+                    TableRanker.Score(Make.Table("a"), 4, 0) > TableRanker.Score(Make.Table("a"), 1, 0));
+
+    [Fact]
+    public void Use_is_compared_within_the_database_and_customers_of_new_orders_are_in_use()
+    {
+        // A copy from 2019, with one table that something still writes to.
+        var newest = new Dictionary<string, DateOnly>
+        {
+            ["Heartbeat"] = new(2026, 12, 1), ["Orders"] = new(2019, 5, 1), ["Payments"] = new(2019, 4, 20), ["Returns"] = new(2018, 9, 1),
+            ["Customers"] = new(2012, 1, 1), ["OldOrders"] = new(2011, 1, 1), ["Products"] = new(2010, 1, 1),
+        };
+        var use = TableRanker.Use(newest, new HashSet<(string, string)>
+        {
+            ("Orders", "Customers"), ("OldLines", "OldOrders"), ("Lines", "Products"), ("OldLines", "Products"),
+        });
+        Assert.Equal((TableUse.Recent, TableUse.Recent, TableUse.ThisYear), (use["Orders"], use["Payments"], use["Returns"]));
+        Assert.Equal((TableUse.Unknown, TableUse.Unknown, TableUse.Old), (use["Customers"], use["Products"], use["OldOrders"]));
+        Assert.Empty(TableRanker.Use(new Dictionary<string, DateOnly>(), new HashSet<(string, string)>()));
+    }
 }
 
 public sealed class LinkFinderTests
@@ -192,6 +227,15 @@ public sealed class LargeDatabaseTests(ITestOutputHelper output)
         INSERT INTO ErrorLog (At) SELECT SYSDATETIME() FROM #n;
         """;
 
+    /// <summary>The filler tables were last used in 2020.</summary>
+    internal static void AssertUsedAboveOld(AnalysisResult result)
+    {
+        var old = result.Tables.Where(t => t.Name.StartsWith("tbl_", StringComparison.Ordinal)).ToList();
+        Assert.All(old, t => Assert.Equal(new DateOnly(2020, 1, 3), t.Newest));
+        Assert.All(new[] { "Customers", "Products", "Invoices", "Payments", "Orders", "OrderLines", "Shipments" },
+            n => Assert.True(result.Tables.Single(t => t.Name == n).Score > old.Max(t => t.Score), n));
+    }
+
     [SqlServerFact]
     public async Task A_500_table_database_is_studied_within_the_limits()
     {
@@ -246,6 +290,7 @@ public sealed class LargeDatabaseTests(ITestOutputHelper output)
                     "Orders.cust_id>Customers?", "Payments.InvoiceId>Invoices",
                 }.Order(),
                 links);
+            AssertUsedAboveOld(result);
             // Only the short name leaves a doubt.
             Assert.Equal(["cust_id"], result.Links.Where(l => l.Doubtful).Select(l => l.FromColumn));
 
