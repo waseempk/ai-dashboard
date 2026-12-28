@@ -46,7 +46,7 @@ sequenceDiagram
   A->>A: Validate and compile
   A->>D: Guarded SELECT queries
   A->>U: Cards to confirm
-  U->>A: Correct, Fix or Remove
+  U->>A: Looks right, Fix or Remove
   Note over A,D: Later refreshes use saved definitions, no AI
 ```
 
@@ -206,9 +206,17 @@ Either way Windows may warn until the app earns reputation.
 Asked for by the owner; teams and roles were out of scope in the first brief.
 
 - **Users.** Viewer, Editor, Admin. Services check the signed-in person on every call, not only the pages. A card has an owner; only they change or share it. `CardPlace` holds each person's section and order. A sign-in ends when the account is switched off or its password or role changes. Upgrading makes the old single account `admin`.
-- **Sharing** puts a card on chosen people's dashboards. They see the same results, read with the app's database login.
+- **Access per database.** `ConnectionAccess` lists the databases a person may use; administrators may use all. `Access.cs` holds the rule and every service uses it. A new database or Editor starts with none, and an upgrade gave each Editor the databases connected at the time. Losing access stops new cards and hides the person's own cards from it, without deleting them; people they shared a card with keep it and it keeps refreshing. A shared card needs no access: sharing is its owner's decision.
+- **Logins that can write.** A server administrator's login is only saved after the name of the database is typed; the service refuses it otherwise. Administrators see a reminder on the dashboard, which cannot be closed, while any login can write. The timer asks each server again once a day what its login may do, and records a change in the audit log.
+- **Audit log.** `Audit.Add` saves an entry together with the change it describes: sign-ins, people, sharing, databases and AI settings. No passwords, keys or data values. Failed sign-ins close together are one entry with a count, and a name that does not exist is not written down. Entries go after 365 days. The page only reads.
+- **Sharing** puts a card on chosen people's dashboards. They see the same results, read with the app's database login. `CardPlace.WithRows` says whether the owner also shared the records and the query; new shares start with totals only, and shares from before kept their records. The service refuses both, so hiding them on the page is not the protection.
+- **Moving cards.** An administrator can give one card or all cards of a person to another Editor who may use the database. Sharing stays as it was, and the old owner keeps the totals only. Switching off an account that owns cards offers this.
+- **Backup.** `BackupService` copies the app database, takes the secrets out and hands over one file. Restoring checks and upgrades it in a work folder, keeps a copy of the present data (`app.db.before-restore-…`, five are kept) and then replaces the contents in one step while the app runs. All sign-ins end. Saved passwords are used again only for the same server, port and login on the same computer.
+- **Editing.** An approved card stays in use while its owner edits it. The edit has its own proposal versions and `Card.DraftReviewJson`; approving makes them the version in use, cancelling deletes them.
+- **Light and dark.** `theme.js` runs before the page is drawn and sets `data-dark` on the page, from the system or the choice kept in the browser. All colours are variables at the top of `app.css`, for the pages and for MudBlazor.
 - **Several databases.** Each card reads one. No query joins two.
 - **AI.** A full round of suggestions is three requests: attention analyst, trends analyst, reviewer. The reviewer gets the same names and the proposals, no rows or results. The app's own checks still decide.
+- **Monthly AI limit.** One limit for the app, in estimated dollars, with a second one for requests whose cost is not known. Every request is saved before it is sent, under a lock that also checks the limit, so requests sent together are all counted. The request that reaches the limit is finished. Removing a database removes its record of requests, and so what they cost.
 - **Network.** Unchanged: only this computer by default. Opening it needs HTTPS, `Urls` and `AllowedHosts`.
 
 ## Guided card setup (25 December 2026)

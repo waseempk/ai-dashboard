@@ -58,6 +58,23 @@ namespace AIDashboards.Data.Migrations
                     b.ToTable("AiCalls");
                 });
 
+            modelBuilder.Entity("AIDashboards.Data.AiLimit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Dollars")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UnknownCost")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiLimits");
+                });
+
             modelBuilder.Entity("AIDashboards.Data.AiSetting", b =>
                 {
                     b.Property<int>("Id")
@@ -158,6 +175,39 @@ namespace AIDashboards.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("AIDashboards.Data.AuditEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Times")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("Utc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("What")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Who")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Utc");
+
+                    b.ToTable("Audit");
+                });
+
             modelBuilder.Entity("AIDashboards.Data.Card", b =>
                 {
                     b.Property<int>("Id")
@@ -166,6 +216,9 @@ namespace AIDashboards.Data.Migrations
 
                     b.Property<int>("ConnectionId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("DraftReviewJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("KnownValuesJson")
                         .HasColumnType("TEXT");
@@ -205,6 +258,9 @@ namespace AIDashboards.Data.Migrations
                     b.Property<int>("UserId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("WithRows")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CardId");
@@ -234,6 +290,9 @@ namespace AIDashboards.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("TimedOut")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ValuesJson")
@@ -304,6 +363,12 @@ namespace AIDashboards.Data.Migrations
                     b.Property<int>("RefreshMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("RightsCheckedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ServerAdministrator")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("TimeZone")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -311,6 +376,21 @@ namespace AIDashboards.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Connections");
+                });
+
+            modelBuilder.Entity("AIDashboards.Data.ConnectionAccess", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ConnectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "ConnectionId");
+
+                    b.HasIndex("ConnectionId");
+
+                    b.ToTable("ConnectionAccess");
                 });
 
             modelBuilder.Entity("AIDashboards.Data.SchemaSnapshot", b =>
@@ -396,6 +476,21 @@ namespace AIDashboards.Data.Migrations
                     b.HasOne("AIDashboards.Data.Card", null)
                         .WithMany("Versions")
                         .HasForeignKey("CardId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AIDashboards.Data.ConnectionAccess", b =>
+                {
+                    b.HasOne("AIDashboards.Data.Connection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AIDashboards.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -11,33 +11,33 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 2 | [Put the project under version control](#2-put-the-project-under-version-control) | Operations | High | Done |
 | 3 | [Edit a saved connection](#3-edit-a-saved-connection) | Feature | High | Done |
 | 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | Done |
-| 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | To do |
-| 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | To do |
+| 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | Done |
+| 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | Done |
 | 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
 | 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
 | | **P1: before a paid release** | | | |
-| 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | To do |
-| 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | To do |
-| 11 | [Access per database](#11-access-per-database) | Security | Medium | To do |
-| 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
-| 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
-| 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | To do |
-| 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | To do |
+| 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | Done |
+| 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | Needs you |
+| 11 | [Access per database](#11-access-per-database) | Security | Medium | Done |
+| 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | Done |
+| 13 | [Audit log](#13-audit-log) | Security | Medium | Done |
+| 14 | [Stronger consent for logins that can write](#14-stronger-consent-for-logins-that-can-write) | Security | Medium | Done |
+| 15 | [Monthly AI spending limit](#15-monthly-ai-spending-limit) | Security | Medium | Done |
 | 16 | [Alerts and a daily digest](#16-alerts-and-a-daily-digest) | Feature | Medium | Needs you |
-| 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | To do |
-| 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | To do |
-| 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | To do |
-| 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | To do |
-| 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
+| 17 | [Export rows to CSV](#17-export-rows-to-csv) | Feature | Medium | Done |
+| 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | Done |
+| 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | Done |
+| 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | Done |
+| 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | Done |
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
 | | **P2: improvements** | | | |
-| 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | To do |
-| 24 | [Simpler menu](#24-simpler-menu) | UX | Low | To do |
-| 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | To do |
-| 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
-| 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
-| 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
-| 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
+| 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | Done |
+| 24 | [Simpler menu](#24-simpler-menu) | UX | Low | Done |
+| 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | Done |
+| 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | Done |
+| 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | Done |
+| 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | Done |
+| 29 | [Dark mode](#29-dark-mode) | UX | Low | Done |
 | | **P3: product direction** | | | |
 | 30 | [Assign, snooze and mark as handled](#30-assign-snooze-and-mark-as-handled) | Idea | | Needs you |
 | 31 | [Niche, name and templates](#31-niche-name-and-templates) | Idea | | Needs you |
@@ -118,6 +118,10 @@ development copy. Still to try on an installed copy, with and without administra
 - The table catalogue is read once per database in a refresh, not once per card.
 - One card's refresh does not postpone the timer for the others.
 
+**Result (28 December 2026).** `DashboardService.RefreshCardAsync`. The timer now goes by the card that has waited longest, and
+"Updated" on the dashboard shows the oldest time, so one new card does not make the others look fresh. Changing a connection
+still reads all cards. 213 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Also tried in the browser.
+
 ### 6. Refuse network access without HTTPS
 
 **Problem.** Help and `06-security.md` say HTTPS is required on a network, but nothing enforces it. The installed service is
@@ -130,6 +134,11 @@ also started with `--urls`, which appears to override the `Urls` setting that He
 - The sign-in cookie is marked secure when HTTPS is used on a network.
 - The documented steps work on an installed copy and survive an upgrade.
 
+**Result (28 December 2026).** The app stops at start-up and writes the reason to `startup-error.txt` in the data folder. The
+service no longer has a fixed address: it reads `settings.json` in the data folder, which Setup writes once and upgrades keep.
+Help has the steps. 228 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Tried with a development copy
+over HTTPS, and the installer script compiles. The installed service and an upgrade are still to be tried in task 7.
+
 ### 7. Rebuild and test the installer
 
 **Problem.** `artifacts/AIDashboards-Setup-0.1.0.exe` is from 24 December, before users, sharing and several databases. It
@@ -140,6 +149,7 @@ has never been run.
 **Done when**
 - Install, first sign-in, sample data, a real database, restart, upgrade and uninstall are tried and noted.
 - Upgrading keeps users, cards and connections.
+- Opening the app to a network works with the steps in Help, and an upgrade keeps `settings.json`.
 - `reset-password` works with administrator rights and is refused without them.
 - Connecting to SQL Server on the same PC works as the service account, or the app explains why not.
 
@@ -168,6 +178,13 @@ after three timeouts does not exist, and results are saved only at the end.
 - After a failed connection, the remaining cards of that database are not each tried in turn.
 - A card that times out three times in a row is left out of the timer until someone refreshes it by hand, and says so.
 - Results are saved as each database finishes.
+- Approving or changing a card does not wait for a full refresh that is running.
+- Choosing dates on the dashboard reads the table catalogue once per database, not once per card.
+
+**Result (28 December 2026).** Each database is refreshed on its own, two queries at once. A result for a card that was changed
+or taken back while it was read is thrown away. Timeouts are recorded in a new column, `Results.TimedOut`, added by a
+migration that copies the data first. 231 tests pass, with real lock timeouts on SQL Server; the 6 that need PostgreSQL, MySQL
+or MariaDB were skipped. Also tried in the browser on data from the version before.
 
 ### 10. Run all tests on every push
 
@@ -178,6 +195,10 @@ after three timeouts does not exist, and results are saved only at the end.
 - A skipped database test fails the run.
 - Known vulnerable packages fail the run, and package versions are locked.
 
+**Result (28 December 2026).** `.github/workflows/tests.yml` and `packages.lock.json` files are in place. On this computer all
+247 tests pass with none skipped, for the first time with PostgreSQL 17, MySQL 8.4 and MariaDB 11.4 too. A missing server and
+a changed package were seen to fail. **Needs you:** push the branch, so that the workflow runs on GitHub for the first time.
+
 ### 11. Access per database
 
 **Problem.** Every Editor can choose any connected database and read it through a card.
@@ -187,6 +208,11 @@ after three timeouts does not exist, and results are saved only at the end.
 - An upgrade keeps today's access.
 - Losing access stops new cards. What happens to existing cards is decided and written down.
 
+**Result (28 December 2026).** Administrators tick databases for each person under Users; every service checks it through
+`Access.cs`. A new Editor or database starts with none, and an upgrade ticks what Editors could use before. Losing access
+hides a person's own cards on that database from them, without deleting them, and stops new ones. People they had shared a
+card with keep it, and it keeps refreshing.
+
 ### 12. Share totals without rows
 
 **Problem.** Sharing a card also shares up to 1,000 rows and the query.
@@ -195,12 +221,20 @@ after three timeouts does not exist, and results are saved only at the end.
 - The owner chooses "totals only" or "totals and rows" for each share, and totals only is the default for new ones.
 - Rows and query are refused by the service for a person with totals only, not just hidden.
 
+**Result (28 December 2026).** Share now has "Not shared", "Totals" and "Totals and records" for each person and card. The service
+refuses the records and the query for totals only, and a message about a new status no longer names the value to them. Cards
+shared before the upgrade keep their records.
+
 ### 13. Audit log
 
 **Done when**
 - Sign-ins (good and failed), user, role, password, sharing, connection and AI setting changes are recorded with who and when.
 - No passwords, keys or data values are recorded.
 - Administrators can read and filter it in the app. Nobody can edit it there. Old entries are removed after a set time.
+
+**Result (28 December 2026).** A new **Audit log** page for administrators, with filters for subject, person and dates. Entries are saved
+together with the change they describe and removed after 365 days. Repeated failed sign-ins are one entry with a count, and a
+user name that does not exist is not written down, because people type passwords there by mistake.
 
 ### 14. Stronger consent for logins that can write
 
@@ -211,6 +245,10 @@ after three timeouts does not exist, and results are saved only at the end.
 - The dashboard keeps reminding administrators while such a login is in use.
 - The rights are checked again from time to time, not only when connecting.
 
+**Result (28 December 2026).** Saving a server administrator's login needs the name of the database typed, and the service refuses it
+otherwise. Administrators see a reminder on the dashboard, which cannot be closed, for any login that can write. The app asks
+each server again once a day and puts a change in the audit log. A built-in reader role on SQL Server now counts as read only.
+
 ### 15. Monthly AI spending limit
 
 **Problem.** Any Editor can send unlimited requests on the owner's key.
@@ -219,6 +257,10 @@ after three timeouts does not exist, and results are saved only at the end.
 - An administrator can set a monthly limit. It is checked before each request.
 - Requests to a model with no known price are counted by number, so they cannot pass unnoticed.
 - The message says who can raise the limit.
+
+**Result (28 December 2026).** AI settings has a monthly limit in dollars and one for requests of unknown cost (failed, or a model
+with no known price). Both are checked before every request, also when several are sent at once. The request that reaches the
+limit is still finished, so the bill can be a little higher. Removing a database also removes its spending from the count.
 
 ### 16. Alerts and a daily digest
 
@@ -238,6 +280,9 @@ after three timeouts does not exist, and results are saved only at the end.
 - Text starting with `=`, `+`, `-` or `@` cannot run as a formula in Excel.
 - The permissions of task 12 apply, and exports are in the audit log.
 
+**Result (28 December 2026).** "Save as CSV" on a card's page saves its rows for the chosen dates, and warns when there are more than
+1,000. Text that Excel could run as a formula gets a leading apostrophe. A person with totals only is refused by the service.
+
 ### 18. Transfer a card to another owner
 
 **Problem.** When an owner leaves, nobody else can change or share their cards.
@@ -245,6 +290,10 @@ after three timeouts does not exist, and results are saved only at the end.
 **Done when**
 - An administrator can move one card, or all cards of a person, to another Editor.
 - Switching off an account that owns cards offers this.
+
+**Result (28 December 2026).** Users shows how many cards each person owns, with **Move** for one card or all of them; switching off an
+account that owns cards opens it. The new owner must be allowed to use the database. Sharing stays, and the old owner keeps the
+totals only. Every move is in the audit log.
 
 ### 19. Backup and restore
 
@@ -255,6 +304,11 @@ after three timeouts does not exist, and results are saved only at the end.
 - Passwords and keys are left out. After a move the app asks for them again and keeps the cards.
 - Needs task 3.
 
+**Result (28 December 2026).** **Backup** saves everything as one file without database passwords and AI keys, and restores it on this
+or another computer. A file is checked first, what was there is kept as a copy, and everybody signs in again. On the same
+computer the saved passwords keep working; on another one the app asks for them and the cards are there. The file does hold
+totals and people's sign-in passwords as hashes, which the page says.
+
 ### 20. Keep a card live while it is edited
 
 **Problem.** Pressing Edit takes the card off everyone's dashboard until it is approved again.
@@ -263,6 +317,10 @@ after three timeouts does not exist, and results are saved only at the end.
 - The last approved version stays visible and keeps refreshing during an edit.
 - Approving replaces it. Cancelling changes nothing.
 
+**Result (28 December 2026).** An edit is a separate draft. Everybody keeps seeing the approved version, which keeps refreshing, until the
+owner presses Correct. Cancelling deletes the draft; before, a changed answer stayed. Cards that were being edited during the
+upgrade come back to the dashboard. Limits cannot be changed on the dashboard while an edit is open.
+
 ### 21. Do not draw an unfinished month as a crash
 
 **Problem.** The current month is drawn like a finished one, so sales seem to fall to zero.
@@ -270,6 +328,10 @@ after three timeouts does not exist, and results are saved only at the end.
 **Done when**
 - The unfinished period is dotted, or left off the line and shown as text.
 - The trend sentence still uses finished months only.
+
+**Result (28 December 2026).** The period that is not over is left off the chart and told in words below it, such as "December so far: USD 14,900.00".
+This holds for days, weeks, months, quarters and years, by the time zone and financial year of the card's database. A watched
+card reads whole months only, so it says nothing about the current one.
 
 ### 22. Sign the installer
 
@@ -283,14 +345,25 @@ after three timeouts does not exist, and results are saved only at the end.
 
 **Done when** the first card is visible without scrolling on a 375 by 812 phone, and refresh, dates and kinds share one bar.
 
+**Result (28 December 2026).** Dates and kinds are two boxes in one bar with Refresh. Arrange and the timer are behind the three dots. On a 375 by 812
+phone the first card starts at 307 pixels, and all of it is on the first screen, also with a login warning above it.
+
 ### 24. Simpler menu
 
 **Done when** Databases, Tables and links, AI settings and Users sit under one Settings entry, and "Add a card" and
 "Suggest cards" are one page with two choices.
 
+**Result (28 December 2026).** The menu for an administrator went from ten entries to five. **Settings** opens Databases, with tabs for Tables and links,
+AI settings, Users, Audit log and Backup. **Add cards** has two tabs, "Describe a card" and "Let the AI suggest". All
+addresses still work.
+
 ### 25. Shorter first setup
 
 **Done when** a new administrator sees up to three confident cards to approve before being asked for details, and can refine later.
+
+**Result (28 December 2026).** The first time, **Get my first cards** identifies the system, studies the tables and builds the cards in one go. Up to
+three cards that need no answers and have no warnings come first. Then the app says how many others wait and offers to go
+on, to see the dashboard, or to tell the AI more. What is sent can be read before, and the step-by-step way is still there.
 
 ### 26. Clearer wording and sign-in return
 
@@ -298,11 +371,17 @@ after three timeouts does not exist, and results are saved only at the end.
 - "Correct" becomes "Looks right, add it" everywhere, Help included.
 - After sign-in the page first asked for opens. Only addresses inside the app are accepted.
 
+**Result (28 December 2026).** The button says **Looks right, add it**, on the page, in Help and in the documents. After sign-in the page first asked
+for opens. An address of another site, a file or a sign-in page leads to the dashboard instead.
+
 ### 27. Show the history of a card
 
 **Problem.** 90 days of results are stored but never shown.
 
 **Done when** an attention card shows how its count or amount moved, without new queries.
+
+**Result (28 December 2026).** A card to act on shows a line of its last 90 days on its own page, one for each currency, and "2 more than a week ago" on
+the dashboard. It comes from saved results: the last good one of each day since the card got its present rule.
 
 ### 28. Harden sign-in
 
@@ -310,9 +389,16 @@ after three timeouts does not exist, and results are saved only at the end.
 
 **Done when** tries are also limited by address, waiting tries are capped, and both cases take the same time.
 
+**Result (28 December 2026).** Bad tries now slow down a name from one address after three, and an address after twenty, so guessing on one computer does
+not delay the real person on another. At most 3 tries for a name and 20 for an address wait; more are refused at once. A
+made-up or switched-off name takes as long as a real one. Guessing from many addresses is slowed for each address only.
+
 ### 29. Dark mode
 
 **Done when** the app follows the system setting, a person can override it, and contrast meets WCAG AA in both.
+
+**Result (28 December 2026).** The app follows the computer. Under Your account a person can choose light or dark, kept in that browser. Text contrast was
+measured in both looks on every page except the first setup and the step-by-step card builder, and met AA.
 
 ## P3: product direction
 

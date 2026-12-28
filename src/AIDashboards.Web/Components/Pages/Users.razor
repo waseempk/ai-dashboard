@@ -1,6 +1,8 @@
 @page "/users"
 @attribute [Authorize(Roles = "Admin")]
 @inject AccountService Accounts
+@inject ConnectionService Connections
+@inject DashboardService Dashboard
 @inject ICurrentUser Current
 
 <PageTitle>Users</PageTitle>
@@ -16,7 +18,7 @@
 
 <section class="panel">
     <table class="grid">
-        <thead><tr><th>Name</th><th>User name</th><th>Can</th><th>Signs in</th><th>New password</th></tr></thead>
+        <thead><tr><th>Name</th><th>User name</th><th>Can</th><th>Databases</th><th>Cards</th><th>Signs in</th><th>New password</th></tr></thead>
         <tbody>
             @foreach (var user in _users)
             {
@@ -32,6 +34,39 @@
                                 <option value="@role" selected="@(user.Role == role)">@text</option>
                             }
                         </select>
+                    </td>
+                    <td>
+                        @if (user.Role == UserRole.Admin)
+                        {
+                            <span>All</span>
+                        }
+                        else if (Offered(user) is { Count: > 0 } offered)
+                        {
+                            @foreach (var database in offered)
+                            {
+                                <label style="display:block">
+                                    <input type="checkbox" checked="@_access.Contains((user.Id, database.Id))"
+                                           aria-label="@($"{user.UserName} may use {database.Name}")"
+                                           @onchange="e => AllowAsync(user, database, e.Value is true)" />
+                                    @database.Name
+                                </label>
+                            }
+                        }
+                        else
+                        {
+                            <span class="muted">@(user.Role == UserRole.Editor ? "None connected" : "Shared cards only")</span>
+                        }
+                    </td>
+                    <td>
+                        @if (_cards.Count(c => c.OwnerId == user.Id) is > 0 and var count)
+                        {
+                            <span>@count</span>
+                            <button type="button" class="quiet-button" aria-label="@($"Move cards of {user.UserName}")" @onclick="() => StartMove(user.Id)">Move</button>
+                        }
+                        else
+                        {
+                            <span class="muted">None</span>
+                        }
                     </td>
                     <td>
                         <label>
@@ -56,7 +91,43 @@
             }
         </tbody>
     </table>
+    <p class="muted">
+        Someone who makes cards can only use the databases ticked here. Without a database, their own cards from it are
+        hidden from them until you tick it again. People they already shared those cards with keep them.
+    </p>
 </section>
+
+@if (_users.FirstOrDefault(u => u.Id == _from) is { } from)
+{
+    var owned = _cards.Where(c => c.OwnerId == from.Id).ToList();
+    <section class="panel narrow">
+        <h2 tabindex="-1" @ref="_moving">Move cards of @from.UserName</h2>
+        @if (!from.Active)
+        {
+            <p>@from.UserName can no longer sign in, so nobody can change or share these cards until they are moved. They keep refreshing.</p>
+        }
+        <div class="fields">
+            <MudSelect T="int" @bind-Value="_card" Label="Which" Variant="Variant.Outlined" Margin="Margin.Dense">
+                <MudSelectItem T="int" Value="0">@(owned.Count == 1 ? "The one card" : $"All {owned.Count} cards")</MudSelectItem>
+                @foreach (var card in owned)
+                {
+                    <MudSelectItem T="int" Value="card.Id">@card.Title</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int?" @bind-Value="_to" Label="New owner" Variant="Variant.Outlined" Margin="Margin.Dense">
+                @foreach (var person in _users.Where(u => u.Active && u.Role >= UserRole.Editor && u.Id != from.Id))
+                {
+                    <MudSelectItem T="int?" Value="person.Id">@person.UserName</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        <p class="muted">People they are shared with keep them. @from.UserName keeps the totals, and the new owner decides about the rest.</p>
+        <div class="actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="MoveAsync" Disabled="@(_to is null)">Move</MudButton>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="() => _from = null">@(from.Active ? "Cancel" : "Not now")</MudButton>
+        </div>
+    </section>
+}
 
 <section class="panel narrow">
     <h2>Add a person</h2>
@@ -85,6 +156,13 @@
     ];
 
     private List<UserInfo> _users = [];
+    private List<ConnectionInfo> _databases = [];
+    private HashSet<(int UserId, int ConnectionId)> _access = [];
+    private List<OwnedCard> _cards = [];
+    private int? _from, _to;
+    private int _card;
+    private ElementReference _moving;
+    private bool _focus;
     private Me? _me;
     private readonly Dictionary<int, string> _reset = [];
     private string? _name, _userName, _password, _message;
@@ -94,24 +172,65 @@
     protected override async Task OnInitializedAsync()
     {
         _me = await Current.GetAsync();
-        _users = await Accounts.ListAsync();
+        _databases = (await Connections.ListAsync()).Where(c => c.DbType != "sqlite").ToList();
+        await ReadAsync();
+    }
+
+    private async Task ReadAsync() =>
+        (_users, _access, _cards) = (await Accounts.ListAsync(), await Connections.AccessAsync(), await Dashboard.OwnedAsync());
+
+    private void StartMove(int userId) => (_from, _to, _card, _focus) = (userId, null, 0, true);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focus) return;
+        _focus = false;
+        await _moving.FocusAsync();
+    }
+
+    private async Task MoveAsync()
+    {
+        var ids = _card != 0 ? [_card] : _cards.Where(c => c.OwnerId == _from).Select(c => c.Id).ToList();
+        var to = _users.Single(u => u.Id == _to).UserName;
+        var problem = await Dashboard.TransferAsync(ids, _to!.Value);
+        await ShowAsync(problem, $"Moved {(ids.Count == 1 ? "one card" : $"{ids.Count} cards")} to {to}.");
+        // What is left can be moved to somebody else.
+        if (problem is null) _card = 0;
+        if (_cards.All(c => c.OwnerId != _from)) _from = null;
+    }
+
+    // Someone who only looks may still have cards from when they made them.
+    private List<ConnectionInfo> Offered(UserInfo user) =>
+        _databases.Where(d => user.Role == UserRole.Editor || _access.Contains((user.Id, d.Id))).ToList();
+
+    private async Task AllowAsync(UserInfo user, ConnectionInfo database, bool allowed)
+    {
+        await Connections.SetAccessAsync(user.Id, database.Id, allowed);
+        await ShowAsync(null, allowed ? $"{user.UserName} may use {database.Name}." : $"{user.UserName} can no longer use {database.Name}.");
     }
 
     private async Task ShowAsync(string? problem, string done)
     {
         (_message, _severity) = problem is null ? (done, Severity.Success) : (problem, Severity.Error);
-        _users = await Accounts.ListAsync();
+        await ReadAsync();
     }
 
     private async Task AddAsync()
     {
         var problem = await Accounts.AddAsync(await Current.GetAsync(), _userName ?? "", _name ?? "", _password ?? "", _role);
         if (problem is null) (_name, _userName, _password) = (null, null, null);
-        await ShowAsync(problem, "Added. Give them the user name and first password.");
+        await ShowAsync(problem, 
+            _role == UserRole.Editor && _databases.Count > 0
+                ? "Added. Give them the user name and first password, and tick the databases they may use."
+                : "Added. Give them the user name and first password.");
     }
 
-    private async Task ChangeAsync(UserInfo user, UserRole role, bool active) =>
-        await ShowAsync(await Accounts.ChangeAsync(await Current.GetAsync(), user.Id, role, active), $"Saved for {user.UserName}.");
+    private async Task ChangeAsync(UserInfo user, UserRole role, bool active)
+    {
+        var problem = await Accounts.ChangeAsync(await Current.GetAsync(), user.Id, role, active);
+        await ShowAsync(problem, $"Saved for {user.UserName}.");
+        if (problem is null && user.Active && !active && _cards.Any(c => c.OwnerId == user.Id)) StartMove(user.Id);
+    }
 
     private async Task ResetAsync(UserInfo user) =>
         await ShowAsync(await Accounts.SetPasswordAsync(await Current.GetAsync(), user.Id, _reset.GetValueOrDefault(user.Id, "")),

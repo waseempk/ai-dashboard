@@ -62,7 +62,7 @@ public static class PasswordReset
             if (ask("Type it again: ") != password) return Stop("The two passwords are not the same.");
 
             await new AccountService(factory, new LoginThrottle())
-                .SetPasswordAsync(new Me(user.Id, user.UserName, user.Role), user.Id, password);
+                .SetPasswordAsync(new Me(user.Id, user.UserName, user.Role), user.Id, password, " with the reset-password command");
             output.WriteLine($"Done. Sign in as \"{user.UserName}\" with the new password. Older sign-ins of this account have ended.");
             return 0;
         }

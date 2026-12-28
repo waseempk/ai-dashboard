@@ -1,0 +1,73 @@
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Where the app is installed, and where LocalDB is.
+  windows:
+    name: App and SQL Server
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      # A missing server fails the tests instead of skipping them.
+      AIDASH_TEST_REQUIRE: sqlserver
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore the locked packages, and stop on a known vulnerability
+        run: dotnet restore AIDashboards.slnx
+      - run: dotnet build AIDashboards.slnx --no-restore
+      - run: sqllocaldb create AIDashboardsTest -s
+      # With the dots, or SqlServerCardTests would match too and go to the job that has no SQL Server.
+      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName!~.ServerCardTests."
+
+  servers:
+    name: PostgreSQL, MySQL and MariaDB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AIDASH_TEST_REQUIRE: servers
+      # Only for these servers, which end with the job.
+      AIDASH_TEST_DB_PASSWORD: throwaway-Pass1
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: throwaway-Pass1
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: throwaway-Pass1
+        ports: ["53306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-retries 30
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: throwaway-Pass1
+        ports: ["53307:3306"]
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet restore AIDashboards.slnx
+      - run: dotnet build AIDashboards.slnx --no-restore
+      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName~.ServerCardTests."

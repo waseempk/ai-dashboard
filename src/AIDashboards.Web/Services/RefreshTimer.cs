@@ -14,21 +14,34 @@ public sealed class RefreshTimer(
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         DateTime? attempted = null;
+        DateTime cleaned = default, asked = default;
         do
         {
             try
             {
                 await using var db = await factory.CreateDbContextAsync(stopping);
+                if (cleaned != DateTime.UtcNow.Date)
+                {
+                    await Audit.CleanAsync(db, DateTime.UtcNow, stopping);
+                    cleaned = DateTime.UtcNow.Date;
+                }
+                if (DateTime.UtcNow - asked >= TimeSpan.FromHours(1))
+                {
+                    asked = DateTime.UtcNow;
+                    using var checking = scopes.CreateScope();
+                    await checking.ServiceProvider.GetRequiredService<ConnectionService>().RecheckRightsAsync(asked, stopping);
+                }
                 var minutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(stopping);
-                var last = await db.Results.OrderByDescending(r => r.Id).Select(r => (DateTime?)r.RefreshedUtc)
-                    .FirstOrDefaultAsync(stopping);
-                // With no cards nothing is saved, so the last attempt counts too.
+                var last = await DashboardService.OldestRefreshAsync(db, stopping);
+                // With no cards, or one that cannot be saved, the last attempt counts too.
                 if (attempted > last || last is null) last = attempted;
                 if (!Due(minutes, last, DateTime.UtcNow)) continue;
 
                 attempted = DateTime.UtcNow;
                 using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<DashboardService>().RefreshAsync(stopping);
+                await scope.ServiceProvider.GetRequiredService<DashboardService>().RefreshTimedAsync(stopping);
+                // The wait starts when a long refresh ends, or it would start again at once.
+                attempted = DateTime.UtcNow;
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {

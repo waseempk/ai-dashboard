@@ -13,6 +13,14 @@ public sealed record AiSettingsInfo(string Provider, string Model, bool HasKey, 
 public sealed record AiUsage(
     List<AiCall> Latest, int Requests, decimal Cost, int NoReply, int NoPrice, long InputTokens, long OutputTokens);
 
+/// <param name="Dollars">Null when there is no limit.</param>
+/// <param name="Spent">Estimated from list prices, this calendar month.</param>
+/// <param name="Unknown">Requests this month whose cost is not known.</param>
+public sealed record AiLimitInfo(decimal? Dollars, int UnknownCost, decimal Spent, int Unknown)
+{
+    public bool Reached => Dollars is not null && (Spent >= Dollars || Unknown >= UnknownCost);
+}
+
 /// <summary>Each AI service keeps its own key and model. The one saved last is the one used.</summary>
 public sealed class AiSettingsService(
     IDbContextFactory<AppDbContext> factory, IDataProtectionProvider protection, ICurrentUser current)
@@ -35,7 +43,7 @@ public sealed class AiSettingsService(
     /// <summary>An empty key keeps the saved one.</summary>
     public async Task SaveAsync(string provider, string model, string? key, bool fallbacks)
     {
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
         if (provider != AiProviders.OpenAi) provider = AiProviders.Claude;
         await using var db = await factory.CreateDbContextAsync();
         var rows = await db.AiSettings.ToListAsync();
@@ -49,6 +57,7 @@ public sealed class AiSettingsService(
         row.Model = string.IsNullOrWhiteSpace(model) ? AiProviders.DefaultModel(provider) : model.Trim();
         row.Fallbacks = fallbacks;
         if (!string.IsNullOrWhiteSpace(key)) row.ProtectedApiKey = _protector.Protect(key.Trim());
+        Audit.Add(db, me, AuditKind.Ai, $"Saved {provider} with model {row.Model}{(string.IsNullOrWhiteSpace(key) ? "" : " and a new key")}");
         await db.SaveChangesAsync();
     }
 
@@ -91,8 +100,43 @@ public sealed class AiSettingsService(
             used.Sum(c => c.InputTokens), used.Sum(c => c.OutputTokens));
     }
 
-    /// <summary>Records every request, and what became of it, around the real provider.</summary>
+    public const int DefaultUnknownCost = 50;
+
+    public async Task<AiLimitInfo> LimitAsync()
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        return await LimitAsync(db);
+    }
+
+    private static async Task<AiLimitInfo> LimitAsync(AppDbContext db, CancellationToken cancel = default)
+    {
+        var limit = await db.AiLimits.AsNoTracking().FirstOrDefaultAsync(cancel);
+        // The owner's own calendar month; the records are kept in UTC.
+        var start = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1, 0, 0, 0, DateTimeKind.Local).ToUniversalTime();
+        var calls = await db.AiCalls.Where(c => c.Utc >= start).Select(c => new { c.Model, c.InputTokens, c.OutputTokens }).ToListAsync(cancel);
+        var costs = calls.Select(c => c.InputTokens + c.OutputTokens == 0 ? null : Pricing.Cost(c.Model, c.InputTokens, c.OutputTokens)).ToList();
+        return new AiLimitInfo(limit?.Dollars, limit?.UnknownCost ?? DefaultUnknownCost, costs.Sum() ?? 0, costs.Count(c => c is null));
+    }
+
+    /// <summary>Null dollars take the limit away.</summary>
+    public async Task SetLimitAsync(decimal? dollars, int unknownCost)
+    {
+        var me = await current.RequireAsync(UserRole.Admin);
+        if (dollars < 0 || unknownCost < 0) throw new InvalidOperationException("A limit cannot be less than zero.");
+        await using var db = await factory.CreateDbContextAsync();
+        db.AiLimits.RemoveRange(await db.AiLimits.ToListAsync());
+        if (dollars is { } amount) db.AiLimits.Add(new AiLimit { Dollars = amount, UnknownCost = unknownCost });
+        Audit.Add(db, me, AuditKind.Ai, dollars is null ? "Took the monthly AI limit away" : FormattableString.Invariant(
+            $"Set the monthly AI limit to ${dollars:0.00} and {unknownCost} requests of unknown cost"));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Checks the monthly limit before every request and records every request, and what became of it, around the real provider.</summary>
     public IAiProvider Recorded(IAiProvider inner, int connectionId) => new Recorder(factory, inner, connectionId);
+
+    /// <summary>One at a time, so requests sent together cannot all pass on the same last place.</summary>
+    private static readonly SemaphoreSlim Starting = new(1, 1);
 
     private sealed class Recorder(IDbContextFactory<AppDbContext> factory, IAiProvider inner, int connectionId) : IAiProvider
     {
@@ -104,8 +148,28 @@ public sealed class AiSettingsService(
                 Utc = DateTime.UtcNow,
                 Purpose = request.Purpose,
                 RequestJson = JsonSerializer.Serialize(new { system = request.System, user = request.User, outputSchema = request.Schema }),
-                Outcome = "Cancelled",
+                Outcome = "Sent, no reply yet",
             };
+            // Saved before it is sent. Until its cost is known it counts as a request of unknown cost.
+            await Starting.WaitAsync(cancel);
+            try
+            {
+                await using var db = await factory.CreateDbContextAsync(cancel);
+                var limit = await LimitAsync(db, cancel);
+                if (limit.Reached)
+                    throw new AiException((limit.Spent >= limit.Dollars
+                        ? FormattableString.Invariant($"This month's AI limit of ${limit.Dollars:0.00} is reached.")
+                        : $"This month's limit of {limit.UnknownCost} AI requests of unknown cost is reached.") +
+                        " Nothing was sent. An administrator can raise it under AI settings.");
+                db.AiCalls.Add(call);
+                await db.SaveChangesAsync(cancel);
+            }
+            finally
+            {
+                Starting.Release();
+            }
+
+            call.Outcome = "Cancelled";
             try
             {
                 var reply = await inner.CompleteAsync(request, cancel);
@@ -121,8 +185,10 @@ public sealed class AiSettingsService(
             finally
             {
                 await using var db = await factory.CreateDbContextAsync(CancellationToken.None);
-                db.AiCalls.Add(call);
-                await db.SaveChangesAsync(CancellationToken.None);
+                // Nothing to update when its database was removed meanwhile.
+                await db.AiCalls.Where(c => c.Id == call.Id).ExecuteUpdateAsync(c => c.SetProperty(x => x.Model, call.Model)
+                    .SetProperty(x => x.InputTokens, call.InputTokens).SetProperty(x => x.OutputTokens, call.OutputTokens)
+                    .SetProperty(x => x.Outcome, call.Outcome), CancellationToken.None);
             }
         }
     }

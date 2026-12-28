@@ -194,7 +194,7 @@ Code decides. The AI's own certainty can only lower a level.
 | Ask | An open question, an inferred link, or a sanity warning | Shown with one question at a time |
 | Leave out | Invalid definition, query fails, or the user answers "I don't know" | Not shown. Listed under "Ideas we left out" with the reason. |
 
-No card reaches the dashboard without the user pressing Correct.
+No card reaches the dashboard without the user pressing "Looks right, add it".
 
 ## Failures
 

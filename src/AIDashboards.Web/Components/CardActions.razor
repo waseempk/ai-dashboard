@@ -13,7 +13,7 @@
     {
         @if (CanEdit)
         {
-            <button type="button" class="quiet-button" @onclick="EditAsync">Edit</button>
+            <button type="button" class="quiet-button" @onclick="EditAsync">@(Editing ? "Continue editing" : "Edit")</button>
         }
         <button type="button" class="quiet-button" @onclick="() => _removing = true">Remove</button>
     }
@@ -23,6 +23,7 @@
     [Parameter, EditorRequired] public int Id { get; set; }
     /// <summary>Sample cards were not made by the AI, so there is nothing to reopen.</summary>
     [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public bool Editing { get; set; }
     [Parameter] public bool Mine { get; set; } = true;
     [Parameter] public EventCallback Removed { get; set; }
     private bool _removing;

@@ -28,8 +28,8 @@ The data is in a business system's database. Its reports are slow to find, hard 
 | U3 | Be warned about a risky login | If the login can write, a warning shows the script for a read-only login. I must tick a box to continue. |
 | U4 | See analysis progress | Each step shows done, running or failed. I can cancel. |
 | U5 | See what will be sent to the AI | A preview shows the exact text before the first send. Nothing is sent until I agree. |
-| U6 | Review suggestions | Up to 10 cards, pending items first. Each shows name, value, rule, matching rows, and Correct, Fix, Remove. |
-| U7 | Answer unclear points | One simple question at a time. A card with an open question cannot be marked Correct. |
+| U6 | Review suggestions | Up to 10 cards, pending items first. Each shows name, value, rule, matching rows, and "Looks right, add it", Fix, Remove. |
+| U7 | Answer unclear points | One simple question at a time. A card with an open question cannot be approved. |
 | U8 | Fix a wrong card | I change status meanings, date columns or exclusions with lists, or describe the change in words. The value updates before I accept. |
 | U9 | See what needs attention | "Needs attention" is on top, most urgent first. Only confirmed cards appear. |
 | U10 | See the rows behind a number | Clicking a card lists its rows. For number and table cards, the row count matches the card. |

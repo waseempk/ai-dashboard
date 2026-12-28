@@ -21,6 +21,13 @@ public sealed class AppUser
     public int? ConnectionId { get; set; }
 }
 
+/// <summary>A database an administrator lets a person use. Administrators need none: they may use all.</summary>
+public sealed class ConnectionAccess
+{
+    public int UserId { get; set; }
+    public int ConnectionId { get; set; }
+}
+
 /// <summary>A card on one person's dashboard, and where they put it.</summary>
 public sealed class CardPlace
 {
@@ -29,6 +36,8 @@ public sealed class CardPlace
     public int UserId { get; set; }
     public string Section { get; set; } = "";
     public int SortOrder { get; set; }
+    /// <summary>The owner also shared the records and the query, not only the totals. Their own card always has them.</summary>
+    public bool WithRows { get; set; }
 }
 
 public sealed class Connection
@@ -41,7 +50,12 @@ public sealed class Connection
     public int FinancialYearStartMonth { get; set; } = 1;
     /// <summary>The business time zone, used to decide what "today" is. Empty means this computer's.</summary>
     public string TimeZone { get; set; } = "";
+    /// <summary>The login can change data. Without this it can only read.</summary>
     public bool CanWrite { get; set; }
+    /// <summary>The login can do anything on the whole server.</summary>
+    public bool ServerAdministrator { get; set; }
+    /// <summary>When the server was last asked what the login may do.</summary>
+    public DateTime? RightsCheckedUtc { get; set; }
     /// <summary>How often cards refresh on their own. Zero means only when asked.</summary>
     public int RefreshMinutes { get; set; }
     /// <summary>Card ideas that were not shown, with the reason.</summary>
@@ -61,6 +75,15 @@ public sealed class AiSetting
     public bool Fallbacks { get; set; } = true;
 }
 
+/// <summary>What may be spent on AI in one calendar month. One row, or none without a limit.</summary>
+public sealed class AiLimit
+{
+    public int Id { get; set; }
+    public decimal Dollars { get; set; }
+    /// <summary>How many requests of unknown cost are allowed: they failed, or the model has no known price.</summary>
+    public int UnknownCost { get; set; }
+}
+
 /// <summary>One request to the AI, kept so the owner can see what was sent. Never holds the key.</summary>
 public sealed class AiCall
 {
@@ -73,6 +96,21 @@ public sealed class AiCall
     public long InputTokens { get; set; }
     public long OutputTokens { get; set; }
     public string Outcome { get; set; } = "";
+}
+
+public enum AuditKind { SignIn, People, Sharing, Databases, Ai, Export }
+
+/// <summary>Who did what and when. Never a password, a key or a value from a connected database.</summary>
+public sealed class AuditEntry
+{
+    public int Id { get; set; }
+    public DateTime Utc { get; set; }
+    /// <summary>Null when a sign-in was tried with a name that does not exist.</summary>
+    public int? UserId { get; set; }
+    public string Who { get; set; } = "";
+    public AuditKind Kind { get; set; }
+    public string What { get; set; } = "";
+    public int Times { get; set; } = 1;
 }
 
 /// <summary>What the owner told the app, so it is not asked again.</summary>
@@ -102,11 +140,16 @@ public sealed class Card
     public int Id { get; set; }
     public int ConnectionId { get; set; }
     public CardState State { get; set; }
-    /// <summary>Who made it. Only they can change it or share it.</summary>
+    /// <summary>Who made it, or got it from an administrator. Only they can change it or share it.</summary>
     public int OwnerId { get; set; }
     public List<CardPlace> Places { get; set; } = [];
     /// <summary>The AI's proposal with its questions and the answers so far.</summary>
     public string? ReviewJson { get; set; }
+    /// <summary>
+    /// Set while an approved card is being edited: the same as <see cref="ReviewJson"/>, for the new version. The approved
+    /// version stays on every dashboard until this one replaces it.
+    /// </summary>
+    public string? DraftReviewJson { get; set; }
     /// <summary>The codes a status column held when the owner said what they mean.</summary>
     public string? KnownValuesJson { get; set; }
     public List<CardVersion> Versions { get; set; } = [];
@@ -134,6 +177,8 @@ public sealed class CardResultRow
     public string? ValuesJson { get; set; }
     public string? Message { get; set; }
     public int DurationMs { get; set; }
+    /// <summary>The database answered, but this card's query took too long.</summary>
+    public bool TimedOut { get; set; }
 }
 
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
@@ -141,12 +186,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<CardPlace> CardPlaces => Set<CardPlace>();
     public DbSet<Connection> Connections => Set<Connection>();
+    public DbSet<ConnectionAccess> ConnectionAccess => Set<ConnectionAccess>();
     public DbSet<Card> Cards => Set<Card>();
     public DbSet<CardResultRow> Results => Set<CardResultRow>();
     public DbSet<SchemaSnapshot> Snapshots => Set<SchemaSnapshot>();
     public DbSet<AiSetting> AiSettings => Set<AiSetting>();
     public DbSet<AiCall> AiCalls => Set<AiCall>();
+    public DbSet<AiLimit> AiLimits => Set<AiLimit>();
     public DbSet<Answer> Answers => Set<Answer>();
+    public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -159,6 +207,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<Card>().HasMany(c => c.Places).WithOne().HasForeignKey(p => p.CardId);
         model.Entity<CardPlace>().HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId);
         model.Entity<CardPlace>().HasIndex(p => new { p.UserId, p.CardId }).IsUnique();
+        model.Entity<AuditEntry>().HasIndex(a => a.Utc);
+        model.Entity<ConnectionAccess>().HasKey(a => new { a.UserId, a.ConnectionId });
+        model.Entity<ConnectionAccess>().HasOne<AppUser>().WithMany().HasForeignKey(a => a.UserId);
+        model.Entity<ConnectionAccess>().HasOne<Connection>().WithMany().HasForeignKey(a => a.ConnectionId);
         model.Entity<AppUser>().HasIndex(u => u.UserName).IsUnique();
     }
 }

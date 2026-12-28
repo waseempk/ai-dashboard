@@ -88,7 +88,7 @@ One card at a time, so the screen stays calm.
 |  | INV-1042 | ...        | 3 Dec    | 900.00  |  |
 |  +----------+------------+----------+---------+  |
 |  > Details (tables and columns)                  |
-|  [Correct]  [Fix]  [Remove]            [Skip]    |
+|  [Looks right, add it] [Fix] [Remove]   [Skip]   |
 ```
 
 A question replaces the buttons until answered:
@@ -140,7 +140,7 @@ Clicking a card opens its rows: search, sort, and "Showing first 1,000 of 4,210"
 ## 5. Add more
 
 ```
-|  Add a card                                      |
+|  Add cards                                       |
 |  Your data supports:                             |
 |  [Monthly sales] [Top customers]                 |
 |  [Sales by product] [New customers]              |

@@ -8,7 +8,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AIDashboards.Web.Services;
 
-public sealed record ConnectionInfo(int Id, string Name, string DbType, bool CanWrite);
+public enum LoginRights { ReadOnly, CanWrite, Administrator }
+
+public sealed record ConnectionInfo(int Id, string Name, string DbType, LoginRights Rights)
+{
+    public bool CanWrite => Rights != LoginRights.ReadOnly;
+}
 
 /// <summary>A saved connection as its form shows it. The password is never part of it.</summary>
 /// <param name="Settings">Null when the saved details cannot be opened, as after a move to another computer.</param>
@@ -19,13 +24,81 @@ public sealed record ConnectionEdit(
 public sealed class ConnectionService(
     IDbContextFactory<AppDbContext> factory, IDataProtectionProvider protection, ICurrentUser current)
 {
-    private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
+    public const string ProtectorPurpose = "connection-settings";
+    private readonly IDataProtector _protector = protection.CreateProtector(ProtectorPurpose);
 
+    /// <summary>The databases the signed-in person may use.</summary>
     public async Task<List<ConnectionInfo>> ListAsync()
     {
+        var me = await current.GetAsync();
         await using var db = await factory.CreateDbContextAsync();
-        return await db.Connections.AsNoTracking().OrderBy(c => c.Id)
-            .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.CanWrite)).ToListAsync();
+        var allowed = Access.Databases(db, me);
+        return await db.Connections.AsNoTracking().Where(c => allowed.Contains(c.Id)).OrderBy(c => c.Id)
+            .Select(c => new ConnectionInfo(c.Id, c.Name, c.DbType, c.ServerAdministrator ? LoginRights.Administrator
+                : c.CanWrite ? LoginRights.CanWrite : LoginRights.ReadOnly)).ToListAsync();
+    }
+
+    /// <summary>A built-in reader role on SQL Server counts as reading: it cannot change any table.</summary>
+    public static LoginRights RightsOf(WriteCheckResult check) => check.IsAdministrator ? LoginRights.Administrator
+        : check.CanWrite && !check.OnlyBuiltInRoleSchemas ? LoginRights.CanWrite : LoginRights.ReadOnly;
+
+    /// <summary>What has to be typed before a server administrator's login is used: the name of the database.</summary>
+    public static bool Confirmed(LoginRights rights, ServerSettings settings, string? typed) =>
+        rights != LoginRights.Administrator || settings.Database.Equals(typed?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static void Require(LoginRights rights, ServerSettings settings, string? typed)
+    {
+        if (!Confirmed(rights, settings, typed))
+            throw new InvalidOperationException("This login is a server administrator. Type the name of the database to use it anyway.");
+    }
+
+    private static void SetRights(Connection connection, LoginRights rights) =>
+        (connection.CanWrite, connection.ServerAdministrator, connection.RightsCheckedUtc) =
+        (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator, DateTime.UtcNow);
+
+    private static string Describe(LoginRights rights) => rights switch
+    {
+        LoginRights.Administrator => "is a server administrator",
+        LoginRights.CanWrite => "can change data",
+        _ => "can only read",
+    };
+
+    private static readonly TimeSpan RightsAge = TimeSpan.FromDays(1), CheckLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// For the timer: asks each server again what the login may do, once a day, because somebody can give it more rights
+    /// later. A server that does not answer is asked again the next time.
+    /// </summary>
+    public async Task RecheckRightsAsync(DateTime nowUtc, CancellationToken cancel = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        var before = nowUtc - RightsAge;
+        var due = await db.Connections.AsNoTracking()
+            .Where(c => c.DbType != "sqlite" && (c.RightsCheckedUtc == null || c.RightsCheckedUtc < before)).ToListAsync(cancel);
+        var found = await Task.WhenAll(due.Select(async connection =>
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(CheckLimit);
+            try
+            {
+                return (connection, Check: (WriteCheckResult?)await Provider(connection).CheckWriteAsync(limit.Token));
+            }
+            catch (Exception) when (!cancel.IsCancellationRequested)
+            {
+                return (connection, Check: (WriteCheckResult?)null);
+            }
+        }));
+        foreach (var (asked, check) in found)
+        {
+            // Edited meanwhile: what was found belongs to the old login.
+            if (check is null || await db.Connections.SingleOrDefaultAsync(
+                    c => c.Id == asked.Id && c.ProtectedSettings == asked.ProtectedSettings, cancel) is not { } connection) continue;
+            var rights = RightsOf(check);
+            if ((connection.CanWrite, connection.ServerAdministrator) != (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator))
+                Audit.Add(db, new Me(0, "The app", UserRole.Viewer), AuditKind.Databases, $"Found that the login of {connection.Name} now {Describe(rights)}");
+            SetRights(connection, rights);
+        }
+        await db.SaveChangesAsync(cancel);
     }
 
     /// <summary>The database the signed-in person is working with: their choice, or the first.</summary>
@@ -42,13 +115,40 @@ public sealed class ConnectionService(
     {
         var me = await current.RequireAsync(UserRole.Editor);
         await using var db = await factory.CreateDbContextAsync();
+        if (!await Access.Databases(db, me).ContainsAsync(connectionId))
+            throw new UnauthorizedAccessException("You may not use that database.");
         await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connectionId));
     }
 
-    /// <summary>Saves a tested connection beside the others. The sample business makes way for real data.</summary>
-    public async Task SaveAsync(string dbType, ServerSettings settings, bool canWrite, string timeZone, int yearStartMonth)
+    /// <summary>Who was let into which database. Administrators are not in it: they may use all.</summary>
+    public async Task<HashSet<(int UserId, int ConnectionId)>> AccessAsync()
+    {
+        await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        return (await db.ConnectionAccess.AsNoTracking().ToListAsync()).Select(a => (a.UserId, a.ConnectionId)).ToHashSet();
+    }
+
+    /// <summary>Lets a person use a database, or stops them. It counts from their next click.</summary>
+    public async Task SetAccessAsync(int userId, int connectionId, bool allowed)
     {
         var me = await current.RequireAsync(UserRole.Admin);
+        await using var db = await factory.CreateDbContextAsync();
+        var there = db.ConnectionAccess.Where(a => a.UserId == userId && a.ConnectionId == connectionId);
+        if (await there.SingleOrDefaultAsync() is var row && row is not null == allowed) return;
+        if (allowed) db.ConnectionAccess.Add(new ConnectionAccess { UserId = userId, ConnectionId = connectionId });
+        else db.ConnectionAccess.Remove(row!);
+        var user = await db.Users.Where(u => u.Id == userId).Select(u => u.UserName).SingleAsync();
+        var database = await db.Connections.Where(c => c.Id == connectionId).Select(c => c.Name).SingleAsync();
+        Audit.Add(db, me, AuditKind.Databases, $"{(allowed ? "Let" : "Stopped")} {user} {(allowed ? "use" : "using")} {database}");
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Saves a tested connection beside the others. The sample business makes way for real data.</summary>
+    /// <param name="typed">What the administrator typed to accept a login that can do anything.</param>
+    public async Task SaveAsync(string dbType, ServerSettings settings, LoginRights rights, string timeZone, int yearStartMonth, string? typed = null)
+    {
+        var me = await current.RequireAsync(UserRole.Admin);
+        Require(rights, settings, typed);
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
         foreach (var sample in await db.Connections.Where(c => c.DbType == "sqlite").Select(c => c.Id).ToListAsync())
@@ -61,12 +161,13 @@ public sealed class ConnectionService(
             Name = name,
             DbType = DatabaseKinds.Get(dbType).Id,
             ProtectedSettings = _protector.Protect(JsonSerializer.Serialize(settings)),
-            CanWrite = canWrite,
             TimeZone = timeZone,
             FinancialYearStartMonth = yearStartMonth,
             RefreshMinutes = await db.Connections.Select(c => c.RefreshMinutes).FirstOrDefaultAsync(),
         };
+        SetRights(connection, rights);
         db.Connections.Add(connection);
+        Audit.Add(db, me, AuditKind.Databases, $"Added {name}, with a login that {Describe(rights)}");
         await db.SaveChangesAsync();
         await db.Users.Where(u => u.Id == me.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ConnectionId, connection.Id));
         await transaction.CommitAsync();
@@ -122,12 +223,15 @@ public sealed class ConnectionService(
         a.Server.Equals(b.Server, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Changes a connection to tested details. Its cards, links, answers and sharing stay.</summary>
-    public async Task UpdateAsync(int connectionId, ServerSettings typed, bool canWrite, string timeZone, int yearStartMonth)
+    public async Task UpdateAsync(int connectionId, ServerSettings typed, LoginRights rights, string timeZone, int yearStartMonth,
+        string? confirmation = null)
     {
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
+        Require(rights, typed, confirmation);
         await using var db = await factory.CreateDbContextAsync();
         var connection = await EditableAsync(db, connectionId);
         var saved = Saved(connection);
+        var was = connection.Name;
         var settings = WithSavedPassword(typed, saved) ?? throw new InvalidOperationException("Type the password again.");
         if (saved is null || !SamePlace(settings, saved))
         {
@@ -137,16 +241,31 @@ public sealed class ConnectionService(
             db.Answers.RemoveRange(db.Answers.Where(a => a.ConnectionId == connectionId && a.Topic == ShareTopic));
         }
         connection.ProtectedSettings = _protector.Protect(JsonSerializer.Serialize(settings));
-        (connection.CanWrite, connection.TimeZone, connection.FinancialYearStartMonth) = (canWrite, timeZone, yearStartMonth);
+        (string Part, bool Changed)[] parts =
+        [
+            ("server or database", saved is null || !SamePlace(settings, saved)), ("login", settings.User != saved?.User),
+            ("password", settings.Password != saved?.Password),
+            ("certificate check", settings.TrustServerCertificate != saved?.TrustServerCertificate),
+            ($"rights, the login {Describe(rights)}", (rights != LoginRights.ReadOnly, rights == LoginRights.Administrator) != (connection.CanWrite, connection.ServerAdministrator)),
+            ("time zone or year start", (timeZone, yearStartMonth) != (connection.TimeZone, connection.FinancialYearStartMonth)),
+        ];
+        var changed = string.Join(", ", parts.Where(p => p.Changed).Select(p => p.Part));
+        Audit.Add(db, me, AuditKind.Databases,
+            $"Edited {was}{(was == connection.Name ? "" : $", now {connection.Name}")}: {(changed.Length > 0 ? changed : "nothing changed")}");
+        SetRights(connection, rights);
+        (connection.TimeZone, connection.FinancialYearStartMonth) = (timeZone, yearStartMonth);
         await db.SaveChangesAsync();
     }
 
     /// <summary>Forgets a database, with its cards on everyone's dashboard.</summary>
     public async Task RemoveAsync(int connectionId)
     {
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
+        if (await db.Connections.Where(c => c.Id == connectionId).Select(c => c.Name).SingleOrDefaultAsync() is not { } name) return;
+        Audit.Add(db, me, AuditKind.Databases, $"Removed {name} and its cards");
+        await db.SaveChangesAsync();
         await DeleteAsync(db, connectionId);
         await transaction.CommitAsync();
     }
@@ -161,6 +280,7 @@ public sealed class ConnectionService(
         await db.Snapshots.Where(s => s.ConnectionId == id).ExecuteDeleteAsync();
         await db.AiCalls.Where(c => c.ConnectionId == id).ExecuteDeleteAsync();
         await db.Answers.Where(a => a.ConnectionId == id).ExecuteDeleteAsync();
+        await db.ConnectionAccess.Where(a => a.ConnectionId == id).ExecuteDeleteAsync();
         await db.Connections.Where(c => c.Id == id).ExecuteDeleteAsync();
     }
 
@@ -265,14 +385,16 @@ public sealed class ConnectionService(
     }
 
     public Task ShareValuesAsync(bool share) =>
-        RememberAsync(ShareTopic, "values", JsonSerializer.Serialize(new[] { share ? "yes" : "no" }));
+        RememberAsync(ShareTopic, "values", JsonSerializer.Serialize(new[] { share ? "yes" : "no" }),
+            share ? "Allowed sending status names to the AI" : "Stopped sending status names to the AI");
 
-    private async Task RememberAsync(string topic, string objectRef, string json)
+    private async Task RememberAsync(string topic, string objectRef, string json, string? audit = null)
     {
         // What the app may send or rely on is the administrator's decision.
-        await current.RequireAsync(UserRole.Admin);
+        var me = await current.RequireAsync(UserRole.Admin);
         await using var db = await factory.CreateDbContextAsync();
         var connection = await CurrentRowAsync(db);
+        if (audit is not null) Audit.Add(db, me, AuditKind.Ai, $"{audit}, for {connection.Name}");
         var row = await db.Answers.FirstOrDefaultAsync(a => a.ConnectionId == connection.Id && a.Topic == topic && a.ObjectRef == objectRef);
         if (row is null) db.Answers.Add(row = new Answer { ConnectionId = connection.Id, Topic = topic, ObjectRef = objectRef });
         row.AnswerJson = json;

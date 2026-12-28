@@ -6,6 +6,8 @@
 <PageHead Title="Help" />
 
 <section class="panel narrow help">
+    <p>Databases, tables and links, the AI key, users, the audit log and backup are all under <b>Settings</b>, for administrators.</p>
+
     <h2>Connect your database</h2>
     <p>
         You need the server's name, the database's name, and a login that can only read. If someone looks after your
@@ -24,8 +26,9 @@
 
     <h2>Get card suggestions</h2>
     <p>
-        Press <b>Suggest cards</b>. The app works through four steps with you: what kind of system your database is,
+        Press <b>Add cards</b>, then <b>Let the AI suggest</b>. The app works through four steps with you: what kind of system your database is,
         what your business keeps track of, how those connect, and what you want to see. Correct each one before going on.
+        The first time, <b>Get my first cards</b> does all four in one go and shows up to three cards that need no answers.
     </p>
     <p>
         Suggestions come from Claude (Anthropic) or OpenAI, whichever you choose under
@@ -35,7 +38,7 @@
         and you only approve it.
     </p>
     <p>
-        Read each card before you press <b>Correct</b>. Compare its number with what you already know. If it looks
+        Read each card before you press <b>Looks right, add it</b>. Compare its number with what you already know. If it looks
         wrong, press <b>Fix</b> or <b>Remove</b>.
     </p>
 
@@ -51,37 +54,65 @@
         add cards. The dashboard shows cards from all of them together. A single card cannot join two databases.
     </p>
 
+    <h2>Backup and moving to another computer</h2>
+    <p>
+        An administrator can save everything as one file under <b>Backup</b>, without database passwords and AI keys. To move,
+        install the app on the other computer, make any first account, and restore the file there. Then sign in as before and
+        type the database password and AI key again. The cards are kept.
+    </p>
+
     <h2>People and sharing</h2>
     <p>
         An administrator adds people under <b>Users</b>. "See shared cards" can only look, "Make and share cards" can
-        also use the AI, and "Manage everything" also controls databases, the AI key and users. Press <b>Share</b> to
-        choose who sees your cards. They see the same numbers and rows, read through the app's database login.
+        also use the AI, and "Manage everything" also controls databases, the AI key and users. Someone who makes
+        cards can only use the databases an administrator ticks for them there. Press <b>Share</b> to
+        choose who sees your cards, and whether they get the totals only or also the records behind them and the query.
+        Both are read through the app's database login. When someone leaves, an administrator can move their cards to
+        another person under <b>Users</b>.
     </p>
     <p>
-        To let other computers reach the app, a technical person sets <code>Urls</code> to an <b>https</b> address with
-        a certificate, and adds the server's name to <code>AllowedHosts</code>. Out of the box only this computer can
-        open it. Do not use plain http across a network: passwords could be read.
+        <b>Audit log</b> shows administrators who signed in, and who changed people, sharing, databases or AI settings,
+        and who saved records as a file.
+    </p>
+    <p>
+        Out of the box only this computer can open the app. To let others on your network reach it, a technical person:
+    </p>
+    <ol>
+        <li>Gets a certificate for this computer's name, as a <code>.pfx</code> file, and copies it into
+            <code>C:\ProgramData\AIDashboards</code>.</li>
+        <li>Opens Notepad with <b>Run as administrator</b> and changes <code>settings.json</code> in that folder to the
+            text below, with the computer's name, the file's name and its password.</li>
+        <li>Allows the port in the firewall, and restarts the "AI Dashboards" service.</li>
+    </ol>
+    <pre><code>@NetworkSettings</code></pre>
+    <p>
+        The app does not start with a plain <code>http</code> network address, because passwords could be read. If it
+        does not start, the reason is in <code>startup-error.txt</code> in the same folder. Upgrades keep these settings.
     </p>
 
     <h2>Arrange the dashboard</h2>
-    <p>Press <b>Arrange</b> on the dashboard to drag cards into order and group them under section names.</p>
+    <p>Press the three dots on the dashboard and then <b>Arrange cards</b> to drag cards into order and group them under section names.</p>
 
     <h2>Change a card</h2>
     <p>
         Press <b>Edit</b> on a card to change its statuses, date or conditions, or to tell the AI what is wrong.
-        <b>Cancel edit</b> puts it back as it was. The date buttons on the dashboard show cards for a period.
+        <b>Cancel edit</b> puts it back as it was. The first box on the dashboard shows cards for a period.
     </p>
+
+    <h2>Light or dark</h2>
+    <p>The app follows your computer. To choose yourself, press your name in the menu.</p>
 
     <h2>Keep cards up to date</h2>
     <p>
-        Press <b>Refresh</b>, or choose how often on the dashboard. Refreshing uses no AI and costs nothing. The app
+        Press <b>Refresh now</b>. An administrator can choose how often it happens by itself, behind the three dots. Refreshing uses no AI and costs nothing. The app
         must be running for timed refresh; the installed app runs whenever the computer is on.
     </p>
 
     <h2>When something is wrong</h2>
     <p><b>"Needs fix"</b>: a table or column the card uses has changed. Remove the card, or make it again.</p>
     <p><b>"Check this card"</b>: a new status code appeared. Say what it means.</p>
-    <p><b>"Not updated"</b>: the database could not be reached or was too slow. The last value is shown with its time.</p>
+    <p><b>"Not updated"</b>: the database could not be reached or was too slow. The last value is shown with its time.
+        A card that is too slow three times in a row is left out of timed refresh until you press <b>Refresh now</b>.</p>
     <p>
         <b>Forgot your password</b>: an administrator sets a new one under Users. If the only administrator forgets
         theirs, someone with administrator rights on the computer that runs the app opens PowerShell with
@@ -97,3 +128,23 @@
         A copy is made there before an upgrade changes it. Uninstalling keeps this folder.
     </p>
 </section>
+
+@code {
+    private const string NetworkSettings = """
+        {
+          "AllowedHosts": "localhost;dashboards.example.local",
+          "Kestrel": {
+            "Endpoints": {
+              "ThisComputer": { "Url": "http://localhost:5140" },
+              "Network": {
+                "Url": "https://0.0.0.0:5443",
+                "Certificate": {
+                  "Path": "C:/ProgramData/AIDashboards/dashboards.pfx",
+                  "Password": "the file's password"
+                }
+              }
+            }
+          }
+        }
+        """;
+}

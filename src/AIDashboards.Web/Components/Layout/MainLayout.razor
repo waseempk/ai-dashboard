@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@inject NavigationManager Navigation
 
 <MudThemeProvider Theme="AppTheme.Theme" />
 <MudPopoverProvider />
@@ -6,6 +7,9 @@
 
 <AuthorizeView>
     <Authorized>
+        @{
+            var section = SiteMap.Section(Navigation);
+        }
         <div class="shell">
             <nav class="rail" aria-label="Main">
                 <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>AI Dashboards</a>
@@ -20,29 +24,17 @@
                         <MudIcon Icon="@Icons.Material.Outlined.Checklist" />Today
                     </NavLink>
                     <AuthorizeView Roles="Admin,Editor" Context="editor">
-                        <NavLink class="rail-link" href="/add">
-                            <MudIcon Icon="@Icons.Material.Outlined.AddBox" />Add a card
-                        </NavLink>
-                        <NavLink class="rail-link" href="/suggest">
-                            <MudIcon Icon="@Icons.Material.Outlined.Lightbulb" />Suggest cards
-                        </NavLink>
+                        <a class="rail-link @(SiteMap.AddCards.Has(section) || section == "confirm" ? "active" : null)" href="/add">
+                            <MudIcon Icon="@Icons.Material.Outlined.AddBox" />Add cards
+                        </a>
                         <NavLink class="rail-link" href="/share">
                             <MudIcon Icon="@Icons.Material.Outlined.Group" />Share
                         </NavLink>
                     </AuthorizeView>
                     <AuthorizeView Roles="Admin" Context="admin">
-                        <NavLink class="rail-link" href="/analyse">
-                            <MudIcon Icon="@Icons.Material.Outlined.TableChart" />Tables and links
-                        </NavLink>
-                        <NavLink class="rail-link" href="/connect">
-                            <MudIcon Icon="@Icons.Material.Outlined.Storage" />Databases
-                        </NavLink>
-                        <NavLink class="rail-link" href="/ai">
-                            <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" />AI settings
-                        </NavLink>
-                        <NavLink class="rail-link" href="/users">
-                            <MudIcon Icon="@Icons.Material.Outlined.ManageAccounts" />Users
-                        </NavLink>
+                        <a class="rail-link @(SiteMap.Settings.Has(section) ? "active" : null)" href="/connect">
+                            <MudIcon Icon="@Icons.Material.Outlined.Settings" />Settings
+                        </a>
                     </AuthorizeView>
                     <div class="rail-end">
                         <NavLink class="rail-link" href="/help">
@@ -58,7 +50,15 @@
                     </div>
                 </div>
             </nav>
-            <main class="content">@Body</main>
+            <main class="content">
+                @if (SiteMap.Settings.Has(section))
+                {
+                    <AuthorizeView Roles="Admin" Context="settings">
+                        <Tabs Label="Settings" Items="SiteMap.Settings" />
+                    </AuthorizeView>
+                }
+                @Body
+            </main>
         </div>
     </Authorized>
     <NotAuthorized>

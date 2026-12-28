@@ -3,15 +3,29 @@
 @inject AccountService Accounts
 @inject ICurrentUser Current
 @inject NavigationManager Navigation
+@inject IJSRuntime Browser
 
 <PageTitle>Your account</PageTitle>
 
 <PageHead Title="Your account">
-    <Lead>Changing your password signs you out everywhere.</Lead>
+    <Lead>How the app looks for you, and your password.</Lead>
 </PageHead>
 
 <section class="panel narrow">
+    <h2>Light or dark</h2>
+    <fieldset class="theme-choice">
+        <legend class="sr">Light or dark</legend>
+        @foreach (var (value, text) in new[] { ("", "Same as this computer"), ("light", "Light"), ("dark", "Dark") })
+        {
+            <label><input type="radio" name="theme" value="@value" checked="@(_theme == value)" @onchange="() => ChooseThemeAsync(value)" /> @text</label>
+        }
+    </fieldset>
+    <p class="muted">Kept in this browser.</p>
+</section>
+
+<section class="panel narrow">
     <h2>Change your password</h2>
+    <p>This signs you out everywhere.</p>
     @if (_message is not null)
     {
         <MudAlert Severity="Severity.Error" Class="mb-3" Dense="true">@_message</MudAlert>
@@ -23,14 +37,35 @@
 </section>
 
 @code {
-    private string? _old, _new, _message;
+    private string? _old, _new, _message, _theme;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _theme = await Browser.InvokeAsync<string>("theme.get");
+        StateHasChanged();
+    }
+
+    private async Task ChooseThemeAsync(string value)
+    {
+        _theme = value;
+        await Browser.InvokeVoidAsync("theme.set", value);
+    }
 
     private async Task SaveAsync()
     {
         var me = await Current.GetAsync();
-        if (!await Accounts.IsPasswordAsync(me.Id, _old ?? ""))
+        try
         {
-            _message = "The current password is not right.";
+            if (!await Accounts.IsPasswordAsync(me.Id, _old ?? ""))
+            {
+                _message = "The current password is not right.";
+                return;
+            }
+        }
+        catch (TooManyTriesException error)
+        {
+            _message = error.Message;
             return;
         }
         _message = await Accounts.SetPasswordAsync(me, me.Id, _new ?? "");

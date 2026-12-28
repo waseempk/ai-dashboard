@@ -40,7 +40,7 @@ internal static class TestServers
             }
         }));
 
-    public static bool Available(Engine engine) => Reachable[engine].Value;
+    public static bool Available(Engine engine) => Required.Servers || Reachable[engine].Value;
 
     public static DbConnection Admin(Engine engine, string? database) => engine == Engine.Postgres
         ? new NpgsqlConnection($"Host=127.0.0.1;Port={Port(engine)};Database={database ?? "postgres"};Username=postgres;Password={Password};Pooling=false")

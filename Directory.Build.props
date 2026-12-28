@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <!-- packages.lock.json holds the exact versions. After changing a package, build once and commit the file. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The installer is built for this one, so the lock files cover it. -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+  </PropertyGroup>
+  <!-- GitHub sets CI. There, a package that differs from the lock file or has a known vulnerability fails. -->
+  <PropertyGroup Condition="'$(CI)' == 'true'">
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+</Project>

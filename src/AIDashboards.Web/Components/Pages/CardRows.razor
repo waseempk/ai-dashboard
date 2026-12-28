@@ -4,6 +4,7 @@
 @inject DashboardService Dashboard
 @inject NavigationManager Navigation
 @inject ICurrentUser Current
+@inject IJSRuntime Browser
 
 <PageTitle>@(_data?.Card.Definition.Title ?? "Card")</PageTitle>
 
@@ -25,7 +26,7 @@ else
             <span class="drill-kind">@Display.Kind(card.Definition.Category)@(card.Database.Length > 0 ? $" · {card.Database}" : "")@(card.SharedBy.Length > 0 ? $" · Shared by {card.SharedBy}" : "")</span>
             <h1>@card.Definition.Title</h1>
         </div>
-        <CardActions Id="Id" CanEdit="card.CanReview" Mine="card.Mine" Removed="@(() => Navigation.NavigateTo("/"))" />
+        <CardActions Id="Id" CanEdit="card.CanReview" Editing="card.Editing" Mine="card.Mine" Removed="@(() => Navigation.NavigateTo("/"))" />
     </header>
 
     <DateFilter Period="@Selected" From="Day(From)" To="Day(To)" Changed="SetDates" />
@@ -70,9 +71,27 @@ else
         </div>
     }
 
+    @if (_history.Count > 0)
+    {
+        <section class="panel history">
+            <h2>How it moved</h2>
+            @foreach (var line in _history)
+            {
+                <p class="moved">@Display.Moved(line)</p>
+                <ChartCard Name="@(line.Currency ?? card.Definition.Noun)" Labels="Display.DayLabels(line)"
+                           Values="line.Days.Select(d => (double)d.Value).ToArray()" IsBar="false" />
+            }
+            <p class="muted">The last reading of each day, for up to 90 days, since the card got the rule it has now.</p>
+        </section>
+    }
+
     <div class="rule-panel">
         <CardRule Definition="card.Definition" Conditions="card.Conditions" />
-        @if (card.Mine && _me is { CanEdit: true })
+        @if (card.Editing)
+        {
+            <p class="muted">You are editing this card. Everybody sees this version until you approve the new one.</p>
+        }
+        else if (card.Mine && _me is { CanEdit: true })
         {
             <LimitsEditor Definition="card.Definition" Changed="SetLimitAsync" Busy="_loading" />
         }
@@ -86,6 +105,10 @@ else
     {
         <MudAlert Severity="Severity.Warning">@data.Error</MudAlert>
     }
+    else if (!card.HasRows)
+    {
+        <p class="muted">@(card.SharedBy.Length > 0 ? card.SharedBy : "The owner") shared the totals of this card with you, not the records behind them.</p>
+    }
     else if (data.Rows is { } rows)
     {
         <section class="drill-table">
@@ -93,14 +116,19 @@ else
                 <h2>@(rows.Truncated ? $"First {rows.Rows.Count:N0} rows" : $"{rows.Rows.Count:N0} rows")</h2>
                 <MudTextField @bind-Value="_search" Placeholder="Search" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense"
                               Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width:18rem" />
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" OnClick="ExportAsync" Disabled="_loading">Save as CSV</MudButton>
             </div>
+            @if (_exported is not null)
+            {
+                <MudAlert Severity="@(_exportCut ? Severity.Warning : Severity.Success)" Dense="true" Class="mb-2">@_exported</MudAlert>
+            }
             <MudTable Breakpoint="Breakpoint.None" Items="rows.Rows" Dense="true" Hover="true" Striped="true" Elevation="0" Filter="Matches">
                 <HeaderContent>
                     @for (var i = 0; i < rows.Columns.Count; i++)
                     {
                         var index = i;
                         <MudTh Class="@(IsMoney(rows, index) ? "number" : null)">
-                            <MudTableSortLabel SortBy="Column(index)">@Heading(rows.Columns[index])</MudTableSortLabel>
+                            <MudTableSortLabel SortBy="Column(index)">@Display.Heading(rows.Columns[index])</MudTableSortLabel>
                         </MudTh>
                     }
                 </HeaderContent>
@@ -150,11 +178,39 @@ else
     [SupplyParameterFromQuery] public string? To { get; set; }
 
     private (DashboardCard Card, DetailRows? Rows, string? Error)? _data;
+    private List<CardHistory> _history = [];
     private bool _loading = true;
     private string? _search;
 
     private Me? _me;
     private string? _limitError;
+    private string? _exported;
+    private bool _exportCut;
+
+    private CardDates? Dates => DatePeriods.Range(Selected, DashboardService.Today(), Day(From), Day(To));
+
+    // What the search box hides is in the file too.
+    private async Task ExportAsync()
+    {
+        _loading = true;
+        try
+        {
+            var file = await Dashboard.ExportAsync(Id, Dates);
+            using var stream = new DotNetStreamReference(new MemoryStream(file.Data));
+            await Browser.InvokeVoidAsync("saveFile", file.Name, stream);
+            (_exportCut, _exported) = (file.Cut, file.Cut
+                ? $"Saved the first {file.Rows:N0} rows only. There are more: choose a shorter period to get them all."
+                : $"Saved {file.Rows:N0} rows.");
+        }
+        catch (InvalidOperationException error)
+        {
+            (_exportCut, _exported) = (true, error.Message);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
 
     private string Selected => Period ?? DatePeriods.Today;
 
@@ -166,13 +222,16 @@ else
     protected override async Task OnParametersSetAsync()
     {
         _loading = true;
+        _exported = null;
         _me = await Current.GetAsync();
         await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
-        _data = await Dashboard.RowsAsync(Id, DatePeriods.Range(Selected, DashboardService.Today(), Day(From), Day(To)));
+        _data = await Dashboard.RowsAsync(Id, Dates);
+        // It is about the card as it stands, not about chosen dates.
+        _history = _data is null || Dates is not null ? [] : await Dashboard.HistoryAsync(Id);
         _loading = false;
     }
 
@@ -201,13 +260,6 @@ else
         row.Any(v => Display.Cell(v).Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
 
     // "ord.OrderNumber" is "Order number"; a bare "Name" keeps the word that says whose.
-    private static string Heading(string column)
-    {
-        var dot = column.IndexOf('.');
-        var leaf = dot < 0 || column[(dot + 1)..] == "Name" ? column : column[(dot + 1)..];
-        return Display.Capital(RuleText.Words(leaf));
-    }
-
     private static string Tone(DashboardCard card) =>
         card.Result is { } result && !result.NeedsAttention() ? "clear"
         : card.Definition.Category is CardCategory.OverdueMoney or CardCategory.OverdueWork ? "overdue"

@@ -5,13 +5,16 @@
 @inject AiSettingsService Settings
 @inject ConnectionService Connections
 @inject NavigationManager Navigation
+@inject ICurrentUser Current
 @implements IDisposable
 
-<PageTitle>Add a card</PageTitle>
+<PageTitle>Add cards</PageTitle>
 
-<PageHead Title="Add a card">
+<PageHead Title="Add cards">
     <Lead>Say what you want to keep an eye on. You confirm it before it appears.</Lead>
 </PageHead>
+
+<Tabs Label="Ways to add cards" Items="SiteMap.AddCards" />
 
 <DatabasePicker />
 
@@ -49,9 +52,6 @@ else if (_ready)
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync">Send and create the card</MudButton>
         }
     </section>
-    <MudText Class="mt-4">
-        Or <MudLink Href="/suggest">ask what else your data supports</MudLink>.
-    </MudText>
 }
 
 @code {
@@ -67,7 +67,10 @@ else if (_ready)
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        if (await Connections.CurrentAsync() is null or { DbType: "sqlite" })
+        var connection = await Connections.CurrentAsync();
+        if (connection is null && !(await Current.GetAsync()).IsAdmin)
+            _problem = ("An administrator has not chosen a database for you yet.", "/", "Back to today");
+        else if (connection is null or { DbType: "sqlite" })
             _problem = ("The sample business has ready-made cards only. Connect your own database to add more.", "/connect", "Connect");
         else if (await Connections.LatestAnalysisAsync() is null)
             _problem = ("The database has not been studied yet.", "/analyse", "Study it");
@@ -110,7 +113,7 @@ else if (_ready)
             var (_, leftOut) = await Reviews.PendingAsync();
             _error = leftOut.LastOrDefault() is { } idea
                 ? $"This cannot be done yet. {idea.Reason} If two tables belong together and the app did not see it, " +
-                  "add the link under Tables and links, then try again."
+                  "add the link under Settings, Tables and links, then try again."
                 : "You already have that card.";
         }
         catch (Exception) when (running.IsCancellationRequested)

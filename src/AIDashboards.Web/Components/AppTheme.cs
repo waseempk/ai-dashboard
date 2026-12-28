@@ -11,10 +11,11 @@ public static class AppTheme
     {
         PaletteLight = new PaletteLight
         {
+            // The dark colours are in app.css, which the browser applies before this app is connected.
             Primary = "#14665C",
             Secondary = "#0F3D3A",
             Error = "#B3261E",
-            Warning = "#9A5B00",
+            Warning = "#8F5500",
             Success = "#1E7A46",
             Info = "#2B5F8A",
             Background = "#F4F6F6",
@@ -23,7 +24,7 @@ public static class AppTheme
             TextSecondary = "#55636E",
             LinesDefault = "#DCE3E4",
             TableLines = "#E6EBEC",
-            LinesInputs = "#B7C3C6",
+            LinesInputs = "#7F8D94",
         },
         LayoutProperties = new LayoutProperties { DefaultBorderRadius = "8px" },
         Typography = new Typography

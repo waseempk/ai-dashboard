@@ -109,6 +109,7 @@ No keyword block list is relied on. Views chosen as sources can call functions i
 | Queries at once per database | 1 during analysis, 2 during refresh |
 | Catalog and sample query timeout | 10 seconds |
 | Card query timeout | 30 seconds |
+| Card too slow three times in a row | Left out of timed refresh until refreshed by hand |
 | Lock wait | 2 seconds |
 | Total analysis time | 5 minutes, then stop with what it has |
 | Tables studied in detail | 60 at most, unless the user adds more |
@@ -128,7 +129,8 @@ Row counts come from statistics. No `NOLOCK` or dirty reads, because they can gi
 | Data folder | Readable by the service account and administrators only |
 | App password | Salted slow hash (ASP.NET Core password hasher) |
 | Logs | Never log connection strings, keys, request headers or rows. Driver errors are cleaned before logging or display. |
-| Backups | A copy of the data folder does not open on another machine. The user re-enters secrets after a move. |
+| Sign-in return | After signing in, only an address inside the app is opened: `AccountService.PageAfterSignIn`. |
+| Backups | A copy of the data folder does not open on another machine. The app's own backup file holds no database password or AI key, also not encrypted, and is rewritten so that none is left in unused pages. It does hold totals, names and people's password hashes. After a move the secrets are typed again. A file is checked before it is restored: marker, integrity, no triggers or views, known version, an administrator. |
 
 An administrator of the machine can still read the secrets. Say so in the help.
 
@@ -140,17 +142,22 @@ An administrator of the machine can still read the secrets. Say so in the help.
 | AI output | Ids only, checked against what was sent. No tools. Titles are length-limited. |
 | Screen | Blazor encodes text. Never render database or AI text as HTML. |
 | SQL | Quoted identifiers, parameters for values |
-| Export | No export in the basic version |
+| Export | Cells that a spreadsheet would run as a formula are written as text |
 
 A hostile name can at worst cause a poor suggestion, which the user sees before it is used.
 
 ## Who can open the app
 
 - Listens on `localhost` by default.
-- Password required, with a delay after failed tries.
+- Password required, with a delay after failed tries: up to 30 seconds for a name from one address after three, and for an
+  address after twenty. At most 3 tries for a name and 20 for an address wait at a time; more are refused. A name that does
+  not exist takes as long to refuse as a real one. Guessing from many addresses at once is slowed for each address only.
 - A lost administrator password is reset with a command on the computer itself, never on a web page. Anyone who can write
   to the data folder can do it. Once installed, that is the service and administrators of the computer.
-- Network access is an explicit setting and requires HTTPS.
+- Network access is an explicit setting and requires HTTPS: the app stops at start-up when an address would answer other
+  computers over plain http. Help has the steps.
+- The computer's own settings are in `settings.json` in the data folder. It can hold a certificate password, which the
+  folder's permissions protect.
 - Allowed host names are listed, to stop DNS rebinding.
 - Database connections are encrypted by default, with certificate checking.
 
