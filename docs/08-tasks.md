@@ -17,7 +17,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
 | | **P1: before a paid release** | | | |
 | 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | Done |
-| 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | To do |
+| 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | Needs you |
 | 11 | [Access per database](#11-access-per-database) | Security | Medium | To do |
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
 | 13 | [Audit log](#13-audit-log) | Security | Medium | To do |
@@ -194,6 +194,10 @@ or MariaDB were skipped. Also tried in the browser on data from the version befo
 - GitHub Actions builds and runs all tests, with SQL Server, PostgreSQL, MySQL and MariaDB.
 - A skipped database test fails the run.
 - Known vulnerable packages fail the run, and package versions are locked.
+
+**Result (28 December 2026).** `.github/workflows/tests.yml` and `packages.lock.json` files are in place. On this computer all
+247 tests pass with none skipped, for the first time with PostgreSQL 17, MySQL 8.4 and MariaDB 11.4 too. A missing server and
+a changed package were seen to fail. **Needs you:** push the branch, so that the workflow runs on GitHub for the first time.
 
 ### 11. Access per database
 

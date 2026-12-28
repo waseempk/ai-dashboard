@@ -63,6 +63,10 @@ are skipped unless `AIDASH_TEST_DB_PASSWORD` holds the administrator password. W
     docker run -d --name aidash-test-mysql -p 127.0.0.1:53306:3306 -e MYSQL_ROOT_PASSWORD=$env:AIDASH_TEST_DB_PASSWORD mysql:8.4
     docker run -d --name aidash-test-mariadb -p 127.0.0.1:53307:3306 -e MARIADB_ROOT_PASSWORD=$env:AIDASH_TEST_DB_PASSWORD mariadb:11.4
 
+GitHub runs all of these on every push (`.github/workflows/tests.yml`). It sets `AIDASH_TEST_REQUIRE`, so a missing server
+fails the tests there instead of skipping them. Package versions are locked in `packages.lock.json`: after changing a
+package, build once and commit the changed files.
+
 ## Installer
 
 Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).

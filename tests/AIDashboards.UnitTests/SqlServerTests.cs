@@ -7,6 +7,19 @@ using Microsoft.Data.SqlClient;
 
 namespace AIDashboards.UnitTests;
 
+/// <summary>
+/// AIDASH_TEST_REQUIRE names the servers that must be there: "sqlserver", "servers" or both. Their tests then fail
+/// without a server instead of being skipped, so an automatic run cannot pass without them.
+/// </summary>
+internal static class Required
+{
+    private static readonly string[] Names = (Environment.GetEnvironmentVariable("AIDASH_TEST_REQUIRE") ?? "")
+        .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    public static readonly bool SqlServer = Names.Contains("sqlserver");
+    public static readonly bool Servers = Names.Contains("servers");
+}
+
 /// <summary>Skipped, not passed, when there is no test server.</summary>
 public sealed class SqlServerFactAttribute : FactAttribute
 {
@@ -29,7 +42,7 @@ public sealed class SqlServerFactAttribute : FactAttribute
 
     public SqlServerFactAttribute()
     {
-        if (!Available.Value) Skip = $"No SQL Server at {Server}.";
+        if (!Required.SqlServer && !Available.Value) Skip = $"No SQL Server at {Server}.";
     }
 }
 
