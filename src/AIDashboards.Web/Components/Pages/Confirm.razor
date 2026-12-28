@@ -9,7 +9,7 @@
 <PageTitle>Check the cards</PageTitle>
 
 <PageHead Title="Check the cards">
-    <Lead>A card appears on your dashboard only after you press Correct.</Lead>
+    <Lead>A card appears on your dashboard only after you press "Looks right, add it".</Lead>
 </PageHead>
 
 <DatabasePicker />
@@ -199,13 +199,13 @@ else
                 <summary>Details (tables and columns)</summary>
                 <CardDetails Definition="preview.Definition" />
             </details>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ConfirmAsync">Correct</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ConfirmAsync">Looks right, add it</MudButton>
             <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="StartFixAsync">Fix</MudButton>
             <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="RemoveAsync">Remove</MudButton>
             @if (card.WasLive)
             {
                 <MudButton Variant="Variant.Text" Class="ml-2" Disabled="_busy" OnClick="CancelEditAsync">Cancel edit</MudButton>
-                <p class="muted">The dashboard shows the version you approved before until you press Correct. Remove takes the card away from everybody.</p>
+                <p class="muted">The dashboard shows the version you approved before until you press "Looks right, add it". Remove takes the card away from everybody.</p>
             }
         }
         else

@@ -358,7 +358,7 @@ public sealed class ReviewService(
 
     /// <summary>
     /// Opens a new version of an approved card on the confirm screen, or the one already open. When a new code appeared,
-    /// its questions are asked again. The approved version stays in use until the owner presses Correct.
+    /// its questions are asked again. The approved version stays in use until the owner approves the new one.
     /// </summary>
     public async Task ReopenAsync(int cardId)
     {

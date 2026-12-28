@@ -46,7 +46,7 @@ sequenceDiagram
   A->>A: Validate and compile
   A->>D: Guarded SELECT queries
   A->>U: Cards to confirm
-  U->>A: Correct, Fix or Remove
+  U->>A: Looks right, Fix or Remove
   Note over A,D: Later refreshes use saved definitions, no AI
 ```
 

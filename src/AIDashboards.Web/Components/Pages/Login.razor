@@ -36,6 +36,8 @@
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
     [SupplyParameterFromForm] private string? Password { get; set; }
     [SupplyParameterFromForm] private string? UserName { get; set; }
+    /// <summary>The page first asked for, from the address, so it can hold anything.</summary>
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     private string? _error;
 
     protected override async Task OnInitializedAsync()
@@ -49,7 +51,7 @@
         if (await Accounts.CheckAsync(UserName ?? "", Password ?? "") is { } user)
         {
             await AccountService.SignInAsync(HttpContext, user);
-            Navigation.NavigateTo("/");
+            Navigation.NavigateTo(AccountService.PageAfterSignIn(ReturnUrl));
         }
         else _error = "That user name and password are not right.";
     }

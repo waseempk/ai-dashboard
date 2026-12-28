@@ -129,6 +129,7 @@ Row counts come from statistics. No `NOLOCK` or dirty reads, because they can gi
 | Data folder | Readable by the service account and administrators only |
 | App password | Salted slow hash (ASP.NET Core password hasher) |
 | Logs | Never log connection strings, keys, request headers or rows. Driver errors are cleaned before logging or display. |
+| Sign-in return | After signing in, only an address inside the app is opened: `AccountService.PageAfterSignIn`. |
 | Backups | A copy of the data folder does not open on another machine. The app's own backup file holds no database password or AI key, also not encrypted, and is rewritten so that none is left in unused pages. It does hold totals, names and people's password hashes. After a move the secrets are typed again. A file is checked before it is restored: marker, integrity, no triggers or views, known version, an administrator. |
 
 An administrator of the machine can still read the secrets. Say so in the help.

@@ -88,7 +88,7 @@ One card at a time, so the screen stays calm.
 |  | INV-1042 | ...        | 3 Dec    | 900.00  |  |
 |  +----------+------------+----------+---------+  |
 |  > Details (tables and columns)                  |
-|  [Correct]  [Fix]  [Remove]            [Skip]    |
+|  [Looks right, add it] [Fix] [Remove]   [Skip]   |
 ```
 
 A question replaces the buttons until answered:

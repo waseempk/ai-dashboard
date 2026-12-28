@@ -102,6 +102,20 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> factory, Logi
         return ok ? user : null;
     }
 
+    /// <summary>
+    /// The page asked for before signing in, if it is one inside this app, otherwise the dashboard. A link to the sign-in page
+    /// could name another site here, which would then look like part of the app.
+    /// </summary>
+    public static string PageAfterSignIn(string? asked)
+    {
+        // "//host" and "/\host" are other sites to a browser, which also ignores tabs and line breaks inside an address.
+        if (asked is not { Length: > 0 and <= 2000 } || asked[0] != '/' || asked.Contains('\\') || asked.Any(char.IsControl) ||
+            asked.StartsWith("//", StringComparison.Ordinal)) return "/";
+        var first = asked[1..].Split('/', '?', '#')[0].ToLowerInvariant();
+        // Not a page, or one that is no use when signed in. Files, such as the ones a page loads, have a dot.
+        return first is "login" or "logout" or "setup" or "error" or "not-found" || first.StartsWith('_') || first.Contains('.') ? "/" : asked;
+    }
+
     public static Task SignInAsync(HttpContext context, AppUser user) => context.SignInAsync(
         CookieAuthenticationDefaults.AuthenticationScheme,
         new ClaimsPrincipal(new ClaimsIdentity(

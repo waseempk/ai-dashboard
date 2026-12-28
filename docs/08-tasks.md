@@ -34,7 +34,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | Done |
 | 24 | [Simpler menu](#24-simpler-menu) | UX | Low | Done |
 | 25 | [Shorter first setup](#25-shorter-first-setup) | UX | Low | Done |
-| 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | To do |
+| 26 | [Clearer wording and sign-in return](#26-clearer-wording-and-sign-in-return) | UX | Low | Done |
 | 27 | [Show the history of a card](#27-show-the-history-of-a-card) | Feature | Low | To do |
 | 28 | [Harden sign-in](#28-harden-sign-in) | Security | Low | To do |
 | 29 | [Dark mode](#29-dark-mode) | UX | Low | To do |
@@ -370,6 +370,9 @@ on, to see the dashboard, or to tell the AI more. What is sent can be read befor
 **Done when**
 - "Correct" becomes "Looks right, add it" everywhere, Help included.
 - After sign-in the page first asked for opens. Only addresses inside the app are accepted.
+
+**Result (28 December 2026).** The button says **Looks right, add it**, on the page, in Help and in the documents. After sign-in the page first asked
+for opens. An address of another site, a file or a sign-in page leads to the dashboard instead.
 
 ### 27. Show the history of a card
 

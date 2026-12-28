@@ -12,6 +12,26 @@ public sealed class PasswordResetTests : IDisposable, IDbContextFactory<AppDbCon
     private readonly AccountService _accounts;
     private string _said = "";
 
+    [Theory]
+    [InlineData("/card/5?period=month&from=2026-01-01", true)]
+    [InlineData("/users", true)]
+    [InlineData("/", true)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("users", false)]
+    [InlineData("https://evil.example/", false)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("//evil.example", false)]
+    [InlineData("/\\evil.example", false)]
+    [InlineData("/\t/evil.example", false)]
+    [InlineData("/\n/evil.example", false)]
+    [InlineData("/login?ReturnUrl=/login", false)]
+    [InlineData("/LOGOUT", false)]
+    [InlineData("/_blazor/negotiate", false)]
+    [InlineData("/app.css", false)]
+    public void After_sign_in_only_a_page_of_this_app_opens(string? asked, bool opens) =>
+        Assert.Equal(opens ? asked : "/", AccountService.PageAfterSignIn(asked));
+
     public PasswordResetTests() => _accounts = new AccountService(this, new LoginThrottle());
 
     public AppDbContext CreateDbContext() => new(new DbContextOptionsBuilder<AppDbContext>()
