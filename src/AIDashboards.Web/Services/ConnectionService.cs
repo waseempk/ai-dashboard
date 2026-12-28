@@ -392,9 +392,9 @@ public sealed class ConnectionService(
     }
 
     /// <summary>What the app understands about the current database's business, or null before the first time.</summary>
-    public async Task<BusinessProfile?> ProfileAsync()
+    public async Task<BusinessProfile?> ProfileAsync(int? connectionId = null)
     {
-        var id = (await CurrentAsync())?.Id;
+        var id = connectionId ?? (await CurrentAsync())?.Id;
         await using var db = await factory.CreateDbContextAsync();
         var row = await db.Answers.AsNoTracking().FirstOrDefaultAsync(a => a.ConnectionId == id && a.Topic == ProfileTopic);
         return row is null ? null : JsonSerializer.Deserialize<BusinessProfile>(row.AnswerJson);

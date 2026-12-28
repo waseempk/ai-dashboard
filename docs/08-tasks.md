@@ -48,7 +48,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | Done |
 | 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | Done |
 | 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | Done |
-| 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | To do |
+| 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | Done |
 | 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | To do |
 
 ## P0: before any pilot
@@ -528,6 +528,10 @@ seconds; over a slow network this takes longer, but each part has its own limit.
 - Code orders the cards: money at risk, then late work, then the rest, and recent activity before old.
 - At most two cards from one topic are in the first set.
 - Three are shown first. More are offered by topic.
+
+**Result (28 December 2026).** Overdue money comes first, then overdue work, then the rest in the order of the AI; a card about a table not used for a year comes last, whatever its kind.
+The first set has up to three cards that need no answers, two at most from one topic, so it can be smaller. It is now also shown after the step-by-step setup.
+The other cards are offered by topic, or all together.
 
 ### 39. Say what was left out
 

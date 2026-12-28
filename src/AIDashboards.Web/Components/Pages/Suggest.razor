@@ -461,7 +461,7 @@ else
         async cancel =>
         {
             await BuildCardsAsync(shareNames, cancel);
-            Navigation.NavigateTo("/confirm");
+            Navigation.NavigateTo("/confirm?first=true");
         });
 
     private async Task BuildCardsAsync(bool shareNames, CancellationToken cancel)

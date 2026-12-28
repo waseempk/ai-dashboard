@@ -13,6 +13,8 @@ public sealed record ProposedCard(int Id, CardDefinition Definition, CardReview 
 {
     /// <summary>True for a new version of a card that is on the dashboard.</summary>
     public bool WasLive { get; init; }
+    /// <summary>What it is about, in the owner's words. Empty when that is not known.</summary>
+    public string Topic { get; init; } = "";
 }
 
 /// <summary>Numbers and the first rows of a proposed card, read now.</summary>
@@ -166,7 +168,8 @@ public sealed class ReviewService(
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         db.Cards.RemoveRange(replaced);
-        var added = set.Cards.Where(c => !kept.Contains(c.Definition.Title)).ToList();
+        var added = Ordered(set.Cards.Where(c => !kept.Contains(c.Definition.Title)), work.Analysis.Tables,
+            DateOnly.FromDateTime(DateTime.Today));
         foreach (var card in added) db.Cards.Add(Proposed(work.Connection.Id, me.Id, card));
         var connection = await db.Connections.SingleAsync(c => c.Id == work.Connection.Id, cancel);
         connection.LeftOutJson = JsonSerializer.Serialize(ownerText.Length == 0 ? set.LeftOut
@@ -193,14 +196,36 @@ public sealed class ReviewService(
         var cards = await Access.Own(db, me).AsNoTracking().Include(c => c.Versions)
             .Where(c => c.State == CardState.Proposed || c.DraftReviewJson != null).OrderBy(c => c.Id).ToListAsync();
         var leftOut = await db.Connections.AsNoTracking().Where(c => c.Id == id).Select(c => c.LeftOutJson).FirstOrDefaultAsync();
-        return (cards.Select(Read).ToList(), ReadLeftOut(leftOut));
+        var topics = new Dictionary<int, List<BusinessEntity>>();
+        foreach (var connection in cards.Select(c => c.ConnectionId).Distinct())
+            topics[connection] = (await connections.ProfileAsync(connection))?.Entities ?? [];
+        return (cards.Select(c =>
+        {
+            var card = Read(c);
+            return card with { Topic = topics[c.ConnectionId].Find(t => t.Tables.Contains(card.Definition.Source))?.Name ?? "" };
+        }).ToList(), ReadLeftOut(leftOut));
     }
 
-    public const int MostFirst = 3;
+    public const int MostFirst = 3, MostOfOneTopic = 2;
 
     /// <summary>New cards that can be approved as they are: nothing to answer and nothing to warn about.</summary>
     public static List<ProposedCard> Confident(IEnumerable<ProposedCard> cards) =>
-        cards.Where(c => !c.WasLive && Open(c) is null && c.Review.Warnings.Count == 0).Take(MostFirst).ToList();
+        cards.Where(c => !c.WasLive && Open(c) is null && c.Review.Warnings.Count == 0)
+            .GroupBy(c => c.Topic.Length > 0 ? c.Topic : $"card {c.Id}").SelectMany(g => g.Take(MostOfOneTopic))
+            .OrderBy(c => c.Id).Take(MostFirst).ToList();
+
+    /// <summary>
+    /// The cards in the order to offer them: money at risk, late work, then the rest as the AI gave them. One about a
+    /// table that has not been used for a year comes after all others.
+    /// </summary>
+    public static List<Suggestion> Ordered(IEnumerable<Suggestion> cards, IEnumerable<AnalysedTable> tables, DateOnly today)
+    {
+        // A due date can be in the future.
+        var newest = tables.Where(t => t.Newest is not null).ToDictionary(t => t.Name, t => t.Newest!.Value < today ? t.Newest.Value : today);
+        var old = newest.Count == 0 ? default : newest.Values.Max().AddYears(-1);
+        return cards.OrderBy(c => newest.TryGetValue(c.Definition.Source, out var date) && date < old)
+            .ThenBy(c => CardSuggester.Value(c.Definition.Category)).ToList();
+    }
 
     // Empty on a connection saved before ideas were kept.
     private static List<LeftOut> ReadLeftOut(string? json) =>

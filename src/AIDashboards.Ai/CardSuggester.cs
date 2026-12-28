@@ -63,6 +63,16 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         return new AiRequest("Suggest cards", Prompts.ProposeCards, user, Prompts.CardsSchema);
     }
 
+    /// <summary>Money at risk first, then late work, then everything else.</summary>
+    public static int Value(CardCategory category) => category switch
+    {
+        CardCategory.OverdueMoney => 0,
+        CardCategory.OverdueWork => 1,
+        _ => 2,
+    };
+
+    private static int Value(string category) => Enum.TryParse<CardCategory>(category, true, out var known) ? Value(known) : 2;
+
     private const string Private = "answered, values kept private";
 
     /// <summary>
@@ -363,7 +373,8 @@ public sealed class CardSuggester(IAnalysisProvider database, IAiProvider ai)
         var catalog = await database.ReadCatalogAsync(cancel);
 
         var total = Math.Min(reply.Cards.Count, MaximumCards);
-        foreach (var (card, number) in reply.Cards.Take(MaximumCards).Select((c, i) => (c, i + 1)))
+        // When there are too many, the most valuable kinds are kept.
+        foreach (var (card, number) in reply.Cards.OrderBy(c => Value(c.Definition.Category)).Take(MaximumCards).Select((c, i) => (c, i + 1)))
         {
             progress?.Report(new(SuggestStep.Test, StepState.Running, number, total, card.Title));
             var mapped = CardMapper.Map(card, schema, links);

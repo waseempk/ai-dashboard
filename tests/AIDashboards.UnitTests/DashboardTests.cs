@@ -628,6 +628,39 @@ public sealed class DashboardServiceTests
         Assert.Equal([3, 5, 6], ReviewService.Confident(
             [Card(1, answer: null), Card(2, warning: "Slow"), Card(3), Card(4, live: true), Card(5), Card(6), Card(7)]).Select(c => c.Id));
         Assert.Empty(ReviewService.Confident([Card(1, answer: null)]));
+
+        // Two at most about one thing, and the order stays.
+        Assert.Equal([1, 2, 5], ReviewService.Confident([.. new[] { "Invoices", "Invoices", "Invoices", "Invoices", "Orders", "Stock" }
+            .Select((topic, i) => Card(i + 1) with { Topic = topic })]).Select(c => c.Id));
+        Assert.Equal([1, 2], ReviewService.Confident([.. Enumerable.Range(1, 3).Select(i => Card(i) with { Topic = "Invoices" })]).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void Money_at_risk_comes_first_and_tables_no_longer_used_last()
+    {
+        static AIDashboards.Ai.Suggestion Card(string title, CardCategory category, string source = "Used") =>
+            new(new CardDefinition { Title = title, Category = category, Source = source }, [], [], new AiCard());
+        AIDashboards.Db.AnalysedTable Table(string name, int year) => new() { Name = name, Newest = new DateOnly(year, 5, 1) };
+
+        var ordered = ReviewService.Ordered(
+            [
+                Card("Trend", CardCategory.Insight), Card("Old debts", CardCategory.OverdueMoney, "Dead"), Card("Late", CardCategory.OverdueWork),
+                Card("Waiting", CardCategory.WaitingWork, "Unknown"), Card("Debts", CardCategory.OverdueMoney), Card("Debts 2", CardCategory.OverdueMoney),
+            ],
+            // Contracts end in the future, which does not make the others old.
+            [Table("Used", 2026), Table("Dead", 2019), Table("Contracts", 2040)], new DateOnly(2026, 6, 15));
+        Assert.Equal(["Debts", "Debts 2", "Late", "Trend", "Waiting", "Old debts"], ordered.Select(c => c.Definition.Title));
+    }
+
+    [SqlServerFact]
+    public async Task A_waiting_card_knows_what_it_is_about()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        await app.ProposeAsync("Orders waiting");
+        Assert.Equal("", (await app.Reviews.PendingAsync()).Cards.Single().Topic);
+        await app.Connections.SaveProfileAsync(new AIDashboards.Ai.BusinessProfile { Entities = [new("Sales", "", ["Other", "Orders"])] });
+        Assert.Equal("Sales", (await app.Reviews.PendingAsync()).Cards.Single().Topic);
     }
 
     [SqlServerFact]
