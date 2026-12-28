@@ -324,6 +324,62 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task Approving_or_changing_a_card_reads_only_that_card()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        async Task<int> ReadsAsync(int id)
+        {
+            await using var db = app.CreateDbContext();
+            return await db.Results.CountAsync(r => r.CardId == id);
+        }
+        async Task<DateTime?> OldestAsync()
+        {
+            await using var db = app.CreateDbContext();
+            return await DashboardService.OldestRefreshAsync(db);
+        }
+
+        Assert.Null(await OldestAsync());
+        var first = await app.ProposeAsync("First");
+        await app.Reviews.ConfirmAsync(first);
+        var old = DateTime.UtcNow.AddHours(-2);
+        await using (var db = app.CreateDbContext())
+            await db.Results.ExecuteUpdateAsync(r => r.SetProperty(x => x.RefreshedUtc, old));
+
+        var second = await app.ProposeAsync("Second");
+        await using (var db = app.CreateDbContext())
+        {
+            // A number the owner can change.
+            var version = await db.Cards.Where(c => c.Id == second).SelectMany(c => c.Versions).SingleAsync();
+            var card = CardDefinition.Parse(version.DefinitionJson);
+            version.DefinitionJson = (card with
+            {
+                Filters = [.. card.Filters, new Filter { Field = "Id", Op = ">", Value = JsonSerializer.SerializeToElement(0) }],
+            }).ToJson();
+            // Another database that cannot be opened must not matter.
+            db.Connections.Add(new Connection { Name = "Broken", DbType = "sqlserver", ProtectedSettings = "not encrypted" });
+            await db.SaveChangesAsync();
+        }
+        app.Database.Sql("UPDATE Orders SET Status = 'DONE' WHERE Id = 2");
+        await app.Reviews.ConfirmAsync(second);
+        Assert.Equal((1, 1), (await ReadsAsync(first), await ReadsAsync(second)));
+        Assert.Equal((15L, 14L), ((await app.CardAsync(first)).Result!.ItemCount, (await app.CardAsync(second)).Result!.ItemCount));
+
+        // The timer still goes by the card that has waited longest.
+        Assert.Equal(old, (await OldestAsync())!.Value, TimeSpan.FromSeconds(1));
+        Assert.True(RefreshTimer.Due(60, await OldestAsync(), DateTime.UtcNow));
+
+        await app.Dashboard.SetLimitAsync(second, Limits.Of((await app.CardAsync(second)).Definition).Single().Key, 4);
+        Assert.Equal((1, 2), (await ReadsAsync(first), await ReadsAsync(second)));
+        Assert.Equal(13L, (await app.CardAsync(second)).Result!.ItemCount);
+
+        await app.Dashboard.RefreshAsync();
+        Assert.Equal((2, 3), (await ReadsAsync(first), await ReadsAsync(second)));
+        Assert.Equal(14L, (await app.CardAsync(first)).Result!.ItemCount);
+        Assert.False(RefreshTimer.Due(60, await OldestAsync(), DateTime.UtcNow));
+    }
+
+    [SqlServerFact]
     public async Task A_new_status_value_asks_the_owner_again()
     {
         using var app = new App();

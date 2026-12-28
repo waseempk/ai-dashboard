@@ -64,7 +64,8 @@ else
     var waiting = attention.Where(c => c.Status != ResultStatus.Ok || c.State == CardState.CheckMe ||
         c.Result is null || c.Result.NeedsAttention()).ToList();
     var clear = attention.Except(waiting).ToList();
-    var updated = _cards.Max(c => c.RefreshedUtc);
+    // The oldest, because one card can be newer than the rest. A card that could not be read says so itself.
+    var updated = _cards.Where(c => c.Status != ResultStatus.Failed).Min(c => c.RefreshedUtc) ?? _cards.Max(c => c.RefreshedUtc);
 
     <PageHead Title="@Headline(waiting.Count)">
         <Lead>@(_range is null ? $"As of today. Updated {Time(updated)}" : $"Showing {DatePeriods.Describe(_range)}")</Lead>

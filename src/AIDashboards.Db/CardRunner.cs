@@ -8,10 +8,14 @@ public sealed class CardInvalidException(IReadOnlyList<string> errors) : Excepti
     public IReadOnlyList<string> Errors { get; } = errors;
 }
 
-/// <summary>Validate, compile, guard, execute. Used for refresh and for showing rows. No AI involved.</summary>
+/// <summary>
+/// Validate, compile, guard, execute. Used for refresh and for showing rows. No AI involved. The tables are read
+/// once and kept for every card this runner is given, so make a new one for each refresh.
+/// </summary>
 public sealed class CardRunner(IDatabaseProvider provider)
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    private SchemaCatalog? _catalog;
 
     public async Task<CardResult> RunAsync(CardDefinition card, QueryContext context, CancellationToken cancel = default)
     {
@@ -132,7 +136,7 @@ public sealed class CardRunner(IDatabaseProvider provider)
 
     private async Task<CardCompiler> PrepareAsync(CardDefinition card, CancellationToken cancel)
     {
-        var catalog = await provider.ReadCatalogAsync(cancel);
+        var catalog = _catalog ??= await provider.ReadCatalogAsync(cancel);
         var errors = CardValidator.Validate(card, catalog);
         if (errors.Count > 0) throw new CardInvalidException(errors);
         return new CardCompiler(provider.Dialect, catalog);

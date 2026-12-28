@@ -318,7 +318,7 @@ public sealed class ReviewService(
             if (place.SortOrder == 0 && last > 0 && definition.Category != CardCategory.Insight) place.SortOrder = last.Value + 1;
             await db.SaveChangesAsync();
         }
-        await dashboard.RefreshAsync();
+        await dashboard.RefreshCardAsync(cardId);
     }
 
     private static async Task<string?> KnownValuesAsync(Workspace work, ProposedCard card)

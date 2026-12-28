@@ -57,6 +57,30 @@ public sealed class SampleNumbersTests(SampleDatabase db) : IClassFixture<Sample
             WHERE i.DueDate < @today AND i.StatusId NOT IN (1, 5) AND i.IsDeleted = 0 AND c.IsTest = 0)
         """;
 
+    private sealed class Counting(IDatabaseProvider inner) : IDatabaseProvider
+    {
+        public int Catalogs { get; private set; }
+        public ISqlDialect Dialect => inner.Dialect;
+
+        public Task<SchemaCatalog> ReadCatalogAsync(CancellationToken cancel = default)
+        {
+            Catalogs++;
+            return inner.ReadCatalogAsync(cancel);
+        }
+
+        public Task<RawRows> ExecuteAsync(GuardedQuery query, TimeSpan timeout, CancellationToken cancel = default) =>
+            inner.ExecuteAsync(query, timeout, cancel);
+    }
+
+    [Fact]
+    public async Task One_runner_reads_the_tables_once_for_all_its_cards()
+    {
+        var provider = new Counting(db.Provider);
+        var runner = new CardRunner(provider);
+        foreach (var card in SampleData.Cards()) await runner.RunAsync(card, db.Context);
+        Assert.Equal(1, provider.Catalogs);
+    }
+
     [Fact]
     public async Task Unpaid_invoices_match_hand_written_sql_per_currency()
     {

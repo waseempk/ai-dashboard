@@ -101,16 +101,36 @@ public sealed class DashboardService(
         await RefreshAsync();
     }
 
-    public async Task RefreshAsync(CancellationToken cancel = default)
+    /// <summary>The cards that are read from their database, on every dashboard.</summary>
+    private static IQueryable<Card> Live(AppDbContext db) => db.Cards
+        .Where(c => c.State == CardState.Confirmed || c.State == CardState.NeedsFix || c.State == CardState.CheckMe);
+
+    /// <summary>
+    /// When the card that has waited longest was last read, or null when one never was. Reading one card again
+    /// must not postpone the others.
+    /// </summary>
+    public static async Task<DateTime?> OldestRefreshAsync(AppDbContext db, CancellationToken cancel = default)
+    {
+        var times = await Live(db)
+            .Select(c => db.Results.Where(r => r.CardId == c.Id).Max(r => (DateTime?)r.RefreshedUtc)).ToListAsync(cancel);
+        return times.Contains(null) ? null : times.Min();
+    }
+
+    /// <summary>Reads every card of every database again.</summary>
+    public Task RefreshAsync(CancellationToken cancel = default) => RefreshAsync(null, cancel);
+
+    /// <summary>Reads one card again, after it was approved or changed. The others keep their value and its time.</summary>
+    public Task RefreshCardAsync(int cardId, CancellationToken cancel = default) => RefreshAsync(cardId, cancel);
+
+    private async Task RefreshAsync(int? only, CancellationToken cancel)
     {
         await Writing.WaitAsync(cancel);
         try
         {
             await using var db = await factory.CreateDbContextAsync(cancel);
-            var connections = await db.Connections.ToListAsync(cancel);
-            var cards = await db.Cards.Include(c => c.Versions)
-                .Where(c => c.State == CardState.Confirmed || c.State == CardState.NeedsFix || c.State == CardState.CheckMe)
-                .ToListAsync(cancel);
+            var cards = await Live(db).Include(c => c.Versions).Where(c => only == null || c.Id == only).ToListAsync(cancel);
+            var used = cards.Select(c => c.ConnectionId).Distinct().ToList();
+            var connections = await db.Connections.Where(c => used.Contains(c.Id)).ToListAsync(cancel);
 
             foreach (var connection in connections)
             {
@@ -337,7 +357,7 @@ public sealed class DashboardService(
             });
             await db.SaveChangesAsync();
         }
-        await RefreshAsync();
+        await RefreshCardAsync(cardId);
     }
 
     private static async Task<string?> NewValueAsync(

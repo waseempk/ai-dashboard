@@ -11,7 +11,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 2 | [Put the project under version control](#2-put-the-project-under-version-control) | Operations | High | Done |
 | 3 | [Edit a saved connection](#3-edit-a-saved-connection) | Feature | High | Done |
 | 4 | [Recover a lost administrator password](#4-recover-a-lost-administrator-password) | Feature | High | Done |
-| 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | To do |
+| 5 | [Refresh only the card that changed](#5-refresh-only-the-card-that-changed) | Architecture | High | Done |
 | 6 | [Refuse network access without HTTPS](#6-refuse-network-access-without-https) | Security | High | To do |
 | 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
 | 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
@@ -118,6 +118,10 @@ development copy. Still to try on an installed copy, with and without administra
 - The table catalogue is read once per database in a refresh, not once per card.
 - One card's refresh does not postpone the timer for the others.
 
+**Result (28 December 2026).** `DashboardService.RefreshCardAsync`. The timer now goes by the card that has waited longest, and
+"Updated" on the dashboard shows the oldest time, so one new card does not make the others look fresh. Changing a connection
+still reads all cards. 213 tests pass; the 6 that need PostgreSQL, MySQL or MariaDB were skipped. Also tried in the browser.
+
 ### 6. Refuse network access without HTTPS
 
 **Problem.** Help and `06-security.md` say HTTPS is required on a network, but nothing enforces it. The installed service is
@@ -168,6 +172,8 @@ after three timeouts does not exist, and results are saved only at the end.
 - After a failed connection, the remaining cards of that database are not each tried in turn.
 - A card that times out three times in a row is left out of the timer until someone refreshes it by hand, and says so.
 - Results are saved as each database finishes.
+- Approving or changing a card does not wait for a full refresh that is running. Today they share one lock.
+- Choosing dates on the dashboard reads the table catalogue once per database, not once per card.
 
 ### 10. Run all tests on every push
 
