@@ -326,6 +326,34 @@ public sealed class ConnectionService(
         await db.SaveChangesAsync(cancel);
     }
 
+    /// <summary>Studies the database again with the tables chosen the way they were: for the topics, or by score.</summary>
+    public async Task StudyAgainAsync(IProgress<AnalysisProgress> progress, CancellationToken cancel) =>
+        await AnalyseAsync(await ChoicesAsync(false), progress, cancel);
+
+    /// <summary>Studies the tables of the topics that are ticked in the saved profile.</summary>
+    public async Task StudyTopicsAsync(CancellationToken cancel) =>
+        await AnalyseAsync(await ChoicesAsync(true), new Progress<AnalysisProgress>(), cancel);
+
+    private async Task<TableChoices> ChoicesAsync(bool forTopics)
+    {
+        var tables = (await LatestAnalysisAsync())?.Result.Tables ?? [];
+        // Before there were limits the setup marked every table as decided by somebody, so that says nothing.
+        var marked = tables.Count > 0 && tables.All(t => t.ChosenByUser is not null) && !tables.Any(t => t.ForTopic);
+        var topics = forTopics || marked || tables.Any(t => t.ForTopic)
+            ? (await ProfileAsync())?.Entities.Where(e => e.Use).ToList() ?? [] : [];
+        var byHand = marked && topics.Count > 0 ? [] : tables;
+
+        // A topic added by hand is the later decision about its table.
+        var added = topics.Where(e => e.ByHand).SelectMany(e => e.Tables).ToHashSet();
+        var removed = byHand.Where(t => t.ChosenByUser == false && !added.Contains(t.Name)).Select(t => t.Name).ToHashSet();
+        added.UnionWith(byHand.Where(t => t.ChosenByUser == true).Select(t => t.Name));
+        return new TableChoices(added, removed)
+        {
+            Topics = topics.Select(e => (IReadOnlyList<string>)e.Tables).ToList(),
+            Links = topics.Count == 0 ? [] : (await LinksAsync([])).Select(l => (l.FromTable, l.ToTable)).ToList(),
+        };
+    }
+
     internal IServerProvider Provider(Connection connection) => DatabaseKinds.Get(connection.DbType).Open(
         JsonSerializer.Deserialize<ServerSettings>(_protector.Unprotect(connection.ProtectedSettings))!, connection.TimeZone);
 

@@ -47,7 +47,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 34 | [Show topics, not tables](#34-show-topics-not-tables) | UX | High | Done |
 | 35 | [Rank tables by real use](#35-rank-tables-by-real-use) | Quality | Medium | Done |
 | 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | Done |
-| 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | To do |
+| 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | Done |
 | 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | To do |
 | 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | To do |
 
@@ -513,6 +513,10 @@ not hold there.
 - There is a limit for each topic and for all together. Main tables come first, then linked ones by how near they are.
 - A table that somebody added by hand is always kept.
 - 1,000 tables are studied within the five-minute limit.
+
+**Result (28 December 2026).** At most 15 tables for each topic and 60 together: first those of every topic in turn, then the ones they point to by how near they are. A topic or table
+added by hand is always kept, and "Study again" keeps the topics. On SQL Server on the same computer, databases of 1,000 tables were studied in 0.4 to 2.5
+seconds; over a slow network this takes longer, but each part has its own limit.
 
 ### 38. Choose cards for value and variety
 

@@ -50,8 +50,9 @@ public static class Prompts
         the first five are used unless the owner adds more, so put there what the
         owner has to act on or asks about every day, and supporting lists such as
         categories, countries and units last. For each give a plain name, one short
-        sentence without table or column names, and in tables the ids of every table
-        that holds it, including its line, status and lookup tables. Leave out logs,
+        sentence without table or column names, and in tables the ids of the tables
+        that hold it, at most 15: the main one first, then its line, status and
+        lookup tables. Leave out logs,
         settings, staging and backup tables.
 
         areas: every area in the output schema that these tables actually hold data

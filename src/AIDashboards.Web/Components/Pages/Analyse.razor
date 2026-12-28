@@ -140,13 +140,9 @@ else
             _progress = p;
             StateHasChanged();
         });
-        var decided = _analysis?.Result.Tables.Where(t => t.ChosenByUser is not null).ToList() ?? [];
-        var choices = new TableChoices(
-            decided.Where(t => t.ChosenByUser == true).Select(t => t.Name).ToHashSet(),
-            decided.Where(t => t.ChosenByUser == false).Select(t => t.Name).ToHashSet());
         try
         {
-            await Connections.AnalyseAsync(choices, progress, running.Token);
+            await Connections.StudyAgainAsync(progress, running.Token);
             await LoadAsync();
         }
         catch (Exception) when (running.IsCancellationRequested)

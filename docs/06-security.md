@@ -113,7 +113,7 @@ No keyword block list is relied on. Views chosen as sources can call functions i
 | Lock wait | 2 seconds |
 | Total analysis time | 5 minutes, then stop with what it has |
 | Finding tables in use | The dates in the last 20 rows, through a numeric key, of 1,000 tables at most; 2 seconds each, 1 minute together |
-| Tables studied in detail | 60 at most, unless the user adds more |
+| Tables studied in detail | 15 for each topic and 60 together at most; a table added by hand is always kept |
 | Sample size | 1,000 recent rows |
 | Preview rows | 5 on cards, 1,000 in detail |
 | Fastest refresh timer | 15 minutes |

@@ -816,6 +816,51 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task Topics_decide_which_tables_are_studied_and_choices_by_hand_are_kept()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        app.Database.Sql("""
+            CREATE TABLE Customers (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Customers VALUES (1, 'a');
+            CREATE TABLE Machines (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Machines VALUES (1, 'a');
+            CREATE TABLE Staff (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Staff VALUES (1, 'a');
+            CREATE TABLE Rooms (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Rooms VALUES (1, 'a');
+            ALTER TABLE Orders ADD CustomerId int REFERENCES Customers(Id);
+            """);
+        async Task<string> ChosenAsync() => string.Join(" ",
+            (await app.Connections.LatestAnalysisAsync())!.Value.Result.Tables.Where(t => t.Chosen).Select(t => t.Name).Order());
+        Task AgainAsync() => app.Connections.StudyAgainAsync(new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+
+        // Without topics the app chooses by score.
+        await AgainAsync();
+        Assert.Equal("Customers Machines Orders Rooms Staff", await ChosenAsync());
+
+        var profile = new AIDashboards.Ai.BusinessProfile
+        {
+            Entities = [new("Orders", "", ["Orders"]), new("Machines", "", ["Machines"]) { Use = false }, new("Rooms", "", ["Rooms"]) { ByHand = true }],
+        };
+        await app.Connections.SaveProfileAsync(profile);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Customers Orders Rooms", await ChosenAsync());
+
+        // Chosen and refused by hand, both kept by another round and by studying again.
+        await app.Connections.SetChosenAsync("Staff", true);
+        await app.Connections.SetChosenAsync("Customers", false);
+        await AgainAsync();
+        Assert.Equal("Orders Rooms Staff", await ChosenAsync());
+        profile.Entities[1].Use = true;
+        await app.Connections.SaveProfileAsync(profile);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Machines Orders Rooms Staff", await ChosenAsync());
+
+        // The setup of an earlier version marked every table as decided. That is not a choice by hand.
+        await app.Connections.AnalyseAsync(new AIDashboards.Db.TableChoices(new HashSet<string> { "Orders" },
+            new HashSet<string> { "Customers", "Machines", "Rooms", "Staff" }), new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Equal("Customers Machines Orders Rooms", await ChosenAsync());
+    }
+
+    [SqlServerFact]
     public async Task A_slow_card_holds_up_nothing_else_and_leaves_the_timer_after_three_timeouts()
     {
         using var app = new App();

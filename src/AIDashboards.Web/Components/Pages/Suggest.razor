@@ -407,7 +407,6 @@ else
         }
         _working = "Studying the tables it chose and finding how they connect. Nothing is sent.";
         StateHasChanged();
-        _structure ??= await Connections.StructureAsync();
         await StudyEntitiesAsync(cancel);
         LoadGoals();
         _working = "Building your cards. This can take a few minutes.";
@@ -439,7 +438,7 @@ else
 
     private void AddEntity()
     {
-        var added = new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]);
+        var added = new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]) { ByHand = true };
         _profile!.Entities.Add(added);
         _topics.Add(added);
         (_newName, _newTable) = (null, null);
@@ -455,17 +454,7 @@ else
     private async Task StudyEntitiesAsync(CancellationToken cancel)
     {
         await Connections.SaveProfileAsync(_profile!);
-        var wanted = _profile!.Entities.Where(e => e.Use).SelectMany(e => e.Tables).ToHashSet();
-        // Tables they point to, such as the products on an order and then their categories, are needed to
-        // name and total them. A card can follow links this far.
-        if (await Connections.LatestAnalysisAsync() is { } analysis)
-        {
-            var links = await Connections.LinksAsync(analysis.Result.Links);
-            for (var step = 0; step < CardValidator.MaximumSteps; step++)
-                wanted.UnionWith(links.Where(l => wanted.Contains(l.FromTable)).Select(l => l.ToTable).ToList());
-        }
-        var others = _structure!.Tables.Select(t => t.Name).Where(n => !wanted.Contains(n)).ToHashSet();
-        await Connections.AnalyseAsync(new TableChoices(wanted, others), new Progress<AnalysisProgress>(), cancel);
+        await Connections.StudyTopicsAsync(cancel);
     }
 
     private Task BuildAsync(bool shareNames) => RunAsync("Building your cards. This can take a few minutes.",

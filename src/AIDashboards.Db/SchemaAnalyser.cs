@@ -16,6 +16,8 @@ public sealed record AnalysedTable
     public bool Chosen { get; set; }
     /// <summary>True or false when the user decided; null when the app did.</summary>
     public bool? ChosenByUser { get; set; }
+    /// <summary>Chosen for the things the business keeps track of, and not by hand.</summary>
+    public bool ForTopic { get; init; }
     public string? LeftOut { get; init; }
     /// <summary>From recent rows only, so it is a guide and not a fact about the whole table.</summary>
     public DateOnly? Oldest { get; set; }
@@ -48,6 +50,12 @@ public sealed record AnalysisResult
 public sealed record TableChoices(IReadOnlySet<string> Added, IReadOnlySet<string> Removed)
 {
     public static readonly TableChoices None = new(new HashSet<string>(), new HashSet<string>());
+
+    /// <summary>The tables of each topic, most important first. Without topics the app chooses by score.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> Topics { get; init; } = [];
+
+    /// <summary>Links that somebody added, from one table to another.</summary>
+    public IReadOnlyList<(string From, string To)> Links { get; init; } = [];
 }
 
 public enum AnalysisStep { ReadingTables, ChoosingTables, CheckingData, FindingLinks, Done }
@@ -98,9 +106,15 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
         var use = TableRanker.Use(newest, links);
         var scores = structure.Tables.ToDictionary(t => t.Name, t => Score(t, use.GetValueOrDefault(t.Name)));
 
-        var chosen = candidates.OrderByDescending(t => scores[t.Name]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(TableRanker.MaximumChosen).Select(t => t.Name).ToHashSet();
-        chosen.UnionWith(choices.Added.Where(n => structure.Tables.Any(t => t.Name == n)));
+        var names = structure.Tables.Select(t => t.Name).ToHashSet();
+        var added = choices.Added.Where(names.Contains).ToHashSet();
+        var chosen = choices.Topics.Count > 0
+            ? TopicTables.Choose(choices.Topics.Select(t => t.Where(n => names.Contains(n) && !choices.Removed.Contains(n)).ToList()).ToList(),
+                added, links.Concat(choices.Links), candidates.Select(t => t.Name).Where(n => !choices.Removed.Contains(n)).ToHashSet(),
+                n => scores[n], CardValidator.MaximumSteps)
+            : candidates.OrderByDescending(t => scores[t.Name]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(TableRanker.MaximumChosen).Select(t => t.Name).ToHashSet();
+        chosen.UnionWith(added);
         chosen.ExceptWith(choices.Removed);
 
         var result = new AnalysisResult
@@ -109,7 +123,8 @@ public sealed partial class SchemaAnalyser(IAnalysisProvider provider)
             Tables = structure.Tables.Select(t => new AnalysedTable
             {
                 Name = t.Name, Rows = t.Rows, Columns = t.Columns.Count, Score = scores[t.Name],
-                Chosen = chosen.Contains(t.Name), LeftOut = leftOut[t.Name],
+                Chosen = chosen.Contains(t.Name),
+                ForTopic = choices.Topics.Count > 0 && chosen.Contains(t.Name) && !added.Contains(t.Name), LeftOut = leftOut[t.Name],
                 Newest = newest.TryGetValue(t.Name, out var date) ? date : null,
                 ChosenByUser = choices.Added.Contains(t.Name) ? true : choices.Removed.Contains(t.Name) ? false : null,
             }).ToList(),

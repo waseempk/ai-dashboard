@@ -36,6 +36,8 @@ Score = tables that point to it + tables it points to + both at once (a header w
 
 Recent use comes from the newest date in the last 20 rows of each table, future dates aside. It is compared with the newest dates in the same database, not with today, so an old copy ranks like the original. Within three months adds most; more than two years takes points away and the name no longer counts. A table with old dates that used tables point to, such as customers, loses nothing. Without a numeric key or a date the use is unknown, which changes nothing. Up to 200 tables, their table and column names go to the AI in one request that identifies the system. With more, the names of all tables that were not left out (5,000 at most, best score first) go first, without columns; the AI picks up to 140. The second request holds the columns of 200 tables: the 60 with the best score, those the AI picked, and then the next best. Both can be read before the first is sent; for the second, the page shows every table it could hold. The user can add tables by hand.
 
+Of the ticked topics, at most 15 tables each and 60 together are studied and sent with the card requests: first the tables of every topic in turn, then those they point to, one, two and three links away. A table or topic that somebody added by hand is always kept.
+
 Row counts and dates are used **only inside the app**. They are not sent to the AI.
 
 ### Missing foreign keys and unclear names

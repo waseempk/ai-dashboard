@@ -129,6 +129,48 @@ public sealed class LinkFinderTests
         Make.Table("Sales", 10, Make.Id(), Make.Text("CustomerId")), Make.Table("Customers")));
 }
 
+public sealed class TopicTableTests
+{
+    private static readonly IReadOnlySet<string> None = new HashSet<string>();
+
+    private static List<string> Named(string name, int count) => Enumerable.Range(1, count).Select(i => $"{name}{i}").ToList();
+
+    [Fact]
+    public void Main_tables_come_first_and_then_the_nearest()
+    {
+        (string, string)[] links = [("Orders", "Customers"), ("Orders", "Dead"), ("Lines", "Products"), ("Products", "Groups"),
+            ("Groups", "Owners"), ("Owners", "Far")];
+        HashSet<string> usable = ["Orders", "Customers", "Lines", "Products", "Groups", "Owners", "Far"];
+        HashSet<string> Choose(int maximum) => TopicTables.Choose([["Orders", "Lines"], ["Stock"]], None, links, usable, _ => 0, 3, maximum);
+
+        Assert.Equal(["Lines", "Orders", "Stock"], Choose(3).Order());
+        Assert.Equal(["Customers", "Lines", "Orders", "Products", "Stock"], Choose(5).Order());
+        // Three links away and no further, and not to a table that was left out.
+        Assert.Equal(["Customers", "Groups", "Lines", "Orders", "Owners", "Products", "Stock"], Choose(60).Order());
+    }
+
+    [Fact]
+    public void Each_topic_has_a_limit_and_so_have_all_together()
+    {
+        var links = Named("Linked", 40).Select(t => ("Big1", t)).ToList();
+        var usable = Named("Linked", 40).ToHashSet();
+        Assert.Equal(TopicTables.MaximumPerTopic, TopicTables.Choose([Named("Big", 40)], None, [], usable, _ => 0, 3).Count);
+
+        // The best linked ones fill what is left of the topic.
+        var chosen = TopicTables.Choose([["Big1"]], None, links, usable, t => t == "Linked40" ? 1 : 0, 3);
+        Assert.Equal(TopicTables.MaximumPerTopic, chosen.Count);
+        Assert.Contains("Linked40", chosen);
+
+        // Ten large topics share the places, and what was added by hand is kept even beyond them.
+        var topics = Enumerable.Range(1, 10).Select(i => (IReadOnlyList<string>)Named($"T{i}_", 40)).ToList();
+        var shared = TopicTables.Choose(topics, new HashSet<string> { "Mine" }, [], usable, _ => 0, 3);
+        Assert.Equal(TableRanker.MaximumChosen, shared.Count);
+        Assert.Contains("Mine", shared);
+        Assert.All(Enumerable.Range(1, 10), i => Assert.InRange(shared.Count(t => t.StartsWith($"T{i}_")), 5, 6));
+        Assert.Equal(70, TopicTables.Choose(topics, Named("Mine", 70).ToHashSet(), [], usable, _ => 0, 3).Count);
+    }
+}
+
 public sealed class StrongLinkTests
 {
     [SqlServerFact]

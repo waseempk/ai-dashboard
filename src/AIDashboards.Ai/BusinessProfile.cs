@@ -5,6 +5,8 @@ public sealed record BusinessEntity(string Name, string Description, List<string
 {
     /// <summary>False when the owner took it out.</summary>
     public bool Use { get; set; } = true;
+    /// <summary>Added by a person and not by the AI.</summary>
+    public bool ByHand { get; init; }
 }
 
 /// <summary>Something the dashboard could show.</summary>
