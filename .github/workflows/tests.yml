@@ -31,7 +31,8 @@ jobs:
         run: dotnet restore AIDashboards.slnx
       - run: dotnet build AIDashboards.slnx --no-restore
       - run: sqllocaldb create AIDashboardsTest -s
-      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName!~ServerCardTests"
+      # With the dots, or SqlServerCardTests would match too and go to the job that has no SQL Server.
+      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName!~.ServerCardTests."
 
   servers:
     name: PostgreSQL, MySQL and MariaDB
@@ -69,4 +70,4 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore AIDashboards.slnx
       - run: dotnet build AIDashboards.slnx --no-restore
-      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName~ServerCardTests"
+      - run: dotnet test AIDashboards.slnx --no-build --filter "FullyQualifiedName~.ServerCardTests."
