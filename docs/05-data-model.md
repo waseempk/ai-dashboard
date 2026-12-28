@@ -162,7 +162,7 @@ GROUP BY b.CurrencyCode;
 }
 ```
 
-Months with no sales are filled with zero by the app. The current month is marked "so far".
+Months with no sales are filled with zero by the app. The period that is not over is left off the chart and told in words, such as "December so far: EUR 120.00".
 
 ## Hard data problems
 

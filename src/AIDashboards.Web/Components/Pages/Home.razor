@@ -289,14 +289,22 @@ else
                     {
                         @foreach (var row in card.Result.Summary)
                         {
-                            var points = Display.Points(card.Definition, card.Result, row.Currency, DashboardService.Today());
+                            var points = Display.Points(card.Definition, card.Result, row.Currency, card.Today, card.YearStartMonth);
                             @if (row.Currency is not null)
                             {
                                 <div class="muted">@row.Currency</div>
                             }
-                            <ChartCard IsBar="card.Definition.Kind == CardKind.Bar" Name="@(row.Currency ?? card.Definition.Title)"
-                                       Labels="points.Labels" Values="points.Values" />
-                            @if (card.InRange != true && Display.Trend(card.Definition, points, DashboardService.Today()) is { } trend)
+                            @if (points.Labels.Length > 0)
+                            {
+                                @* One point is not a line. *@
+                                <ChartCard IsBar="card.Definition.Kind == CardKind.Bar || points.Labels.Length == 1" Name="@(row.Currency ?? card.Definition.Title)"
+                                           Labels="points.Labels" Values="points.Values" />
+                            }
+                            @if (points.SoFar is not null)
+                            {
+                                <p class="muted">@points.SoFar</p>
+                            }
+                            @if (card.InRange != true && Display.Trend(card.Definition, points) is { } trend)
                             {
                                 <p class="trend @(trend.Up ? "up" : "down")">@trend.Text</p>
                             }

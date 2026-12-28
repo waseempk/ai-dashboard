@@ -217,9 +217,61 @@ public sealed class SqlServerCardTests(SqlServerDatabase db) : IClassFixture<Sql
         };
         var result = new CardResult(0, null, [], [new SeriesPoint(null, "2026-01", 2), new SeriesPoint(null, "2026-01", 3)]);
 
-        var (_, values) = AIDashboards.Web.Services.Display.Points(card, result, null, new DateOnly(2026, 1, 15));
+        var drawn = AIDashboards.Web.Services.Display.Points(card, result, null, new DateOnly(2026, 1, 15));
 
-        Assert.Equal([5d], values);
+        // January is not over, so it is told in words.
+        Assert.Equal((0, "January so far: 5"), (drawn.Labels.Length, drawn.SoFar));
+    }
+
+    private static AIDashboards.Web.Services.ChartPoints Drawn(string bucket, DateOnly today, int yearStart, params (string Label, decimal Value)[] points) =>
+        AIDashboards.Web.Services.Display.Points(new CardDefinition { GroupBy = new GroupBy("Date", bucket), Measures = [new Measure("total", "sum", "Total")] },
+            new CardResult(1, null, [], points.Select(p => new SeriesPoint("EUR", p.Label, p.Value)).ToList()), "EUR", today, yearStart);
+
+    [Theory]
+    // 15 June 2026 is a Monday, and 21 June the Sunday of the same week.
+    [InlineData("day", 21, 1, "2026-06-20", "2026-06-21", "Today")]
+    [InlineData("week", 15, 1, "2026-06-08", "2026-06-15", "This week")]
+    [InlineData("week", 21, 1, "2026-06-08", "2026-06-15", "This week")]
+    [InlineData("month", 21, 1, "2026-05", "2026-06", "June")]
+    [InlineData("quarter", 21, 1, "2026-Q1", "2026-Q2", "2026-Q2")]
+    [InlineData("quarter", 21, 4, "2025-Q4", "2026-Q1", "2026-Q1")]
+    [InlineData("quarter", 21, 7, "2025-Q3", "2025-Q4", "2025-Q4")]
+    [InlineData("year", 21, 1, "2025", "2026", "2026")]
+    [InlineData("year", 21, 7, "2024", "2025", "2025")]
+    public void The_period_that_is_not_over_is_told_in_words_and_not_drawn(string bucket, int day, int yearStart, string whole, string running, string name)
+    {
+        var drawn = Drawn(bucket, new DateOnly(2026, 6, day), yearStart, (whole, 900), (running, 12.5m));
+        Assert.Equal([whole], drawn.Labels);
+        Assert.Equal([900d], drawn.Values);
+        Assert.Equal($"{name} so far: EUR 12.50", drawn.SoFar);
+    }
+
+    [Fact]
+    public void The_trend_compares_whole_months_and_finished_periods_are_all_drawn()
+    {
+        var card = new CardDefinition { GroupBy = new GroupBy("Date", "month") };
+        var today = new DateOnly(2026, 6, 2);
+        var drawn = Drawn("month", today, 1, ("2026-04", 100), ("2026-05", 150), ("2026-06", 1));
+        Assert.Equal(("▲ Up 50%: 2026-05 against 2026-04", true), AIDashboards.Web.Services.Display.Trend(card, drawn));
+        var old = Drawn("month", today, 1, ("2026-04", 100), ("2026-05", 150));
+        Assert.Equal((2, null), (old.Labels.Length, old.SoFar));
+    }
+
+    [Fact]
+    public void Months_without_sales_are_zero_and_a_watched_card_says_nothing_of_this_month()
+    {
+        var card = new CardDefinition
+        {
+            GroupBy = new GroupBy("Date", "month"),
+            Filters = [new Filter { Field = "Date", Op = ">=", Value = System.Text.Json.JsonSerializer.SerializeToElement(new { date = "startOfMonth", offsetMonths = -3 }) }],
+        };
+        var result = new CardResult(1, null, [], [new SeriesPoint(null, "2026-03", 7), new SeriesPoint(null, "2026-05", 9)]);
+        var drawn = AIDashboards.Web.Services.Display.Points(card, result, null, new DateOnly(2026, 6, 15));
+        Assert.Equal(["Mar", "Apr", "May"], drawn.Labels);
+        Assert.Equal([7d, 0d, 9d], drawn.Values);
+        Assert.Equal("June so far: 0", drawn.SoFar);
+        var watched = AIDashboards.Web.Services.Display.Points(card with { Watch = new Watch("down", 10) }, result, null, new DateOnly(2026, 6, 15));
+        Assert.Equal((3, null), (watched.Labels.Length, watched.SoFar));
     }
 
     [SqlServerFact]

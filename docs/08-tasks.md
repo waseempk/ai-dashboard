@@ -28,7 +28,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 18 | [Transfer a card to another owner](#18-transfer-a-card-to-another-owner) | Feature | Medium | Done |
 | 19 | [Backup and restore](#19-backup-and-restore) | Feature | Medium | Done |
 | 20 | [Keep a card live while it is edited](#20-keep-a-card-live-while-it-is-edited) | UX | Medium | Done |
-| 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | To do |
+| 21 | [Do not draw an unfinished month as a crash](#21-do-not-draw-an-unfinished-month-as-a-crash) | UX | Medium | Done |
 | 22 | [Sign the installer](#22-sign-the-installer) | Operations | Medium | Needs you |
 | | **P2: improvements** | | | |
 | 23 | [Compact dashboard controls](#23-compact-dashboard-controls) | UX | Low | To do |
@@ -328,6 +328,10 @@ upgrade come back to the dashboard. Limits cannot be changed on the dashboard wh
 **Done when**
 - The unfinished period is dotted, or left off the line and shown as text.
 - The trend sentence still uses finished months only.
+
+**Result (28 December 2026).** The period that is not over is left off the chart and told in words below it, such as "December so far: USD 14,900.00".
+This holds for days, weeks, months, quarters and years, by the time zone and financial year of the card's database. A watched
+card reads whole months only, so it says nothing about the current one.
 
 ### 22. Sign the installer
 

@@ -35,6 +35,9 @@ public sealed record DashboardCard(
     /// <summary>Its owner has a new version open that is not approved yet. Only they are told.</summary>
     public bool Editing { get; init; }
     public string DbType { get; init; } = "";
+    /// <summary>Today where the business is, and the month its financial year starts.</summary>
+    public DateOnly Today { get; init; }
+    public int YearStartMonth { get; init; } = 1;
 }
 
 /// <summary>A card its owner can share, and who has it now: true with its records, false with the totals only.</summary>
@@ -387,6 +390,8 @@ public sealed class DashboardService(
                 SharedBy = own ? "" : owners.GetValueOrDefault(card.OwnerId, ""),
                 Database = databases.Count > 1 ? database.Name : "",
                 DbType = database.DbType,
+                Today = Today(database.TimeZone),
+                YearStartMonth = database.FinancialYearStartMonth,
             });
         }
 
