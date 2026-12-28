@@ -17,6 +17,9 @@ public sealed class CardRunner(IDatabaseProvider provider)
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private SchemaCatalog? _catalog;
 
+    /// <summary>Reads the tables now, which also shows whether the database answers. Needed before cards run side by side.</summary>
+    public async Task LoadAsync(CancellationToken cancel = default) => _catalog ??= await provider.ReadCatalogAsync(cancel);
+
     public async Task<CardResult> RunAsync(CardDefinition card, QueryContext context, CancellationToken cancel = default)
     {
         var compiler = await PrepareAsync(card, cancel);
@@ -136,7 +139,8 @@ public sealed class CardRunner(IDatabaseProvider provider)
 
     private async Task<CardCompiler> PrepareAsync(CardDefinition card, CancellationToken cancel)
     {
-        var catalog = _catalog ??= await provider.ReadCatalogAsync(cancel);
+        await LoadAsync(cancel);
+        var catalog = _catalog!;
         var errors = CardValidator.Validate(card, catalog);
         if (errors.Count > 0) throw new CardInvalidException(errors);
         return new CardCompiler(provider.Dialect, catalog);

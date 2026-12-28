@@ -236,6 +236,9 @@ namespace AIDashboards.Data.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("TimedOut")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ValuesJson")
                         .HasColumnType("TEXT");
 

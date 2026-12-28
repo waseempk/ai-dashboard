@@ -64,23 +64,23 @@ public sealed class DashboardServiceTests
         }
 
         /// <summary>A suggestion as the AI step leaves it, with its question answered.</summary>
-        public async Task<int> ProposeAsync(string title)
+        public async Task<int> ProposeAsync(string title, string table = "Orders", int? connection = null)
         {
             var definition = new CardDefinition
             {
-                Kind = CardKind.Number, Category = CardCategory.WaitingWork, Title = title, Noun = "Orders", Source = "Orders",
+                Kind = CardKind.Number, Category = CardCategory.WaitingWork, Title = title, Noun = "Orders", Source = table,
                 Filters = [new Filter { Field = "Status", Op = "in", Value = JsonSerializer.SerializeToElement(new { answer = "q1" }) }],
                 Measures = [new Measure("count", "count", null)], AgeFrom = "OrderDate", Detail = ["Id"],
             };
             var question = new Question
             {
-                Id = "q1", Kind = "values", Text = "Which mean waiting?", Table = "Orders", Column = "Status",
+                Id = "q1", Kind = "values", Text = "Which mean waiting?", Table = table, Column = "Status",
                 Meaning = "waiting", Answer = ["NEW"],
             };
             await using var db = CreateDbContext();
             var card = new Card
             {
-                ConnectionId = (await db.Connections.SingleAsync()).Id,
+                ConnectionId = connection ?? (await db.Connections.SingleAsync()).Id,
                 OwnerId = 1,
                 Places = [new CardPlace { UserId = 1 }],
                 State = CardState.Proposed,
@@ -321,6 +321,121 @@ public sealed class DashboardServiceTests
         Assert.Contains("\"values:waiting Orders.Status\":[\"NEW\"]", await SentAsync());
         await app.Connections.ShareValuesAsync(false);
         Assert.DoesNotContain("NEW", await SentAsync());
+    }
+
+    [SqlServerFact]
+    public async Task A_slow_card_holds_up_nothing_else_and_leaves_the_timer_after_three_timeouts()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        app.Database.Sql("SELECT * INTO Slow FROM Orders");
+        await app.Connections.AnalyseAsync(null, new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        var slow = await app.ProposeAsync("Slow", "Slow");
+        await app.Reviews.ConfirmAsync(slow);
+        var quick = await app.ProposeAsync("Quick");
+
+        using (var blocker = new Microsoft.Data.SqlClient.SqlConnection(SqlServerDatabase.Admin(app.Database.Name)))
+        {
+            blocker.Open();
+            using var command = blocker.CreateCommand();
+            // Readers of this table now wait until their two-second limit.
+            command.CommandText = "BEGIN TRAN; UPDATE Slow WITH (TABLOCKX) SET Status = Status";
+            command.ExecuteNonQuery();
+
+            // Approving another card does not wait for the refresh that is stuck.
+            var full = app.Dashboard.RefreshAsync();
+            await app.Reviews.ConfirmAsync(quick);
+            Assert.False(full.IsCompleted);
+            Assert.Equal(15L, (await app.CardAsync(quick)).Result!.ItemCount);
+            await full;
+            Assert.Equal((ResultStatus.Failed, 15L), ((await app.CardAsync(slow)).Status, (await app.CardAsync(slow)).Result!.ItemCount));
+
+            await app.Dashboard.RefreshTimedAsync();
+            Assert.DoesNotContain("three times", (await app.CardAsync(slow)).Message);
+            await app.Dashboard.RefreshTimedAsync();
+            Assert.Contains("three times", (await app.CardAsync(slow)).Message);
+        }
+
+        async Task<int> ReadsAsync()
+        {
+            await using var db = app.CreateDbContext();
+            return await db.Results.CountAsync(r => r.CardId == slow);
+        }
+        var before = await ReadsAsync();
+        await app.Dashboard.RefreshTimedAsync();
+        Assert.Equal(before, await ReadsAsync());
+        // By hand it is tried again, and success puts it back on the timer.
+        await app.Dashboard.RefreshAsync();
+        Assert.Equal(ResultStatus.Ok, (await app.CardAsync(slow)).Status);
+        await app.Dashboard.RefreshTimedAsync();
+        Assert.Equal(before + 2, await ReadsAsync());
+    }
+
+    [SqlServerFact]
+    public async Task A_result_for_a_card_changed_meanwhile_is_thrown_away()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var id = await app.ProposeAsync("Orders waiting");
+        await app.Reviews.ConfirmAsync(id);
+
+        using var blocker = new Microsoft.Data.SqlClient.SqlConnection(SqlServerDatabase.Admin(app.Database.Name));
+        blocker.Open();
+        using var command = blocker.CreateCommand();
+        command.CommandText = "BEGIN TRAN; UPDATE Orders WITH (TABLOCKX) SET Status = Status";
+        command.ExecuteNonQuery();
+        var refresh = app.Dashboard.RefreshAsync();
+        await Task.Delay(500);
+        await app.Reviews.ReopenAsync(id);
+        await refresh;
+
+        await using var db = app.CreateDbContext();
+        Assert.Equal(CardState.Proposed, (await db.Cards.SingleAsync()).State);
+        Assert.Equal(1, await db.Results.CountAsync());
+    }
+
+    [SqlServerFact]
+    public async Task A_database_that_cannot_be_reached_fails_once_and_the_others_are_read()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        var good = await app.ProposeAsync("Good");
+        await app.Reviews.ConfirmAsync(good);
+        await app.Connections.SaveAsync("sqlserver", new AIDashboards.Db.ServerSettings("127.0.0.1", "Gone", "a", "b", true, 1), false, "", 1);
+        int gone, unreadable;
+        await using (var db = app.CreateDbContext())
+        {
+            gone = await db.Connections.Where(c => c.Name == "Gone").Select(c => c.Id).SingleAsync();
+            var moved = new Connection { Name = "Moved", DbType = "sqlserver", ProtectedSettings = "from another computer" };
+            db.Connections.Add(moved);
+            await db.SaveChangesAsync();
+            unreadable = moved.Id;
+        }
+        var lost = new List<int>();
+        for (var i = 0; i < 6; i++) lost.Add(await app.ProposeAsync($"Lost {i}", connection: gone));
+        var sealed_ = await app.ProposeAsync("Sealed", connection: unreadable);
+        await using (var db = app.CreateDbContext())
+        {
+            // Approved while their databases still answered.
+            var rule = (await app.CardAsync(good)).Definition.ToJson();
+            foreach (var card in await db.Cards.Include(c => c.Versions).Where(c => c.Id != good).ToListAsync())
+            {
+                card.State = CardState.Confirmed;
+                card.Versions.Add(new CardVersion { DefinitionJson = rule, ConfirmedUtc = DateTime.UtcNow });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        await app.Dashboard.RefreshAsync();
+        var took = timer.Elapsed;
+
+        var cards = (await app.Dashboard.LoadAsync()).ToDictionary(c => c.Id);
+        Assert.Equal((ResultStatus.Ok, 15L), (cards[good].Status, cards[good].Result!.ItemCount));
+        Assert.All(lost, id => Assert.Equal(ResultStatus.Failed, cards[id].Status));
+        Assert.Contains("type them again", cards[sealed_].Message);
+        // One connection try is at most ten seconds. Six in turn would take far longer.
+        Assert.True(took < TimeSpan.FromSeconds(20), $"Took {took}.");
     }
 
     [SqlServerFact]

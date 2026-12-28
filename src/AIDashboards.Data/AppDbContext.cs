@@ -134,6 +134,8 @@ public sealed class CardResultRow
     public string? ValuesJson { get; set; }
     public string? Message { get; set; }
     public int DurationMs { get; set; }
+    /// <summary>The database answered, but this card's query took too long.</summary>
+    public bool TimedOut { get; set; }
 }
 
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)

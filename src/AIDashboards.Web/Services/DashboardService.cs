@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AIDashboards.Ai;
 using AIDashboards.Core;
@@ -43,6 +45,7 @@ public sealed class DashboardService(
     ILogger<DashboardService> logger,
     ICurrentUser current)
 {
+    /// <summary>Held only while the app's own data is saved, never while a database is read.</summary>
     private static readonly SemaphoreSlim Writing = new(1, 1);
     private readonly IDataProtector _protector = protection.CreateProtector("connection-settings");
 
@@ -105,95 +108,222 @@ public sealed class DashboardService(
     private static IQueryable<Card> Live(AppDbContext db) => db.Cards
         .Where(c => c.State == CardState.Confirmed || c.State == CardState.NeedsFix || c.State == CardState.CheckMe);
 
+    private const int TimeoutsUntilPause = 3;
+
+    /// <summary>Cards that took too long every time lately. The timer leaves them alone, to spare the database.</summary>
+    private static IQueryable<Card> Paused(AppDbContext db) => Live(db).Where(c => db.Results.Where(r => r.CardId == c.Id)
+        .OrderByDescending(r => r.Id).Take(TimeoutsUntilPause).Count(r => r.TimedOut) == TimeoutsUntilPause);
+
     /// <summary>
     /// When the card that has waited longest was last read, or null when one never was. Reading one card again
     /// must not postpone the others.
     /// </summary>
     public static async Task<DateTime?> OldestRefreshAsync(AppDbContext db, CancellationToken cancel = default)
     {
-        var times = await Live(db)
+        var paused = await Paused(db).Select(c => c.Id).ToListAsync(cancel);
+        var times = await Live(db).Where(c => !paused.Contains(c.Id))
             .Select(c => db.Results.Where(r => r.CardId == c.Id).Max(r => (DateTime?)r.RefreshedUtc)).ToListAsync(cancel);
         return times.Contains(null) ? null : times.Min();
     }
 
     /// <summary>Reads every card of every database again.</summary>
-    public Task RefreshAsync(CancellationToken cancel = default) => RefreshAsync(null, cancel);
+    public Task RefreshAsync(CancellationToken cancel = default) => RefreshAsync(null, false, cancel);
+
+    /// <summary>The same for the timer, without the cards that keep taking too long.</summary>
+    public Task RefreshTimedAsync(CancellationToken cancel = default) => RefreshAsync(null, true, cancel);
 
     /// <summary>Reads one card again, after it was approved or changed. The others keep their value and its time.</summary>
-    public Task RefreshCardAsync(int cardId, CancellationToken cancel = default) => RefreshAsync(cardId, cancel);
+    public Task RefreshCardAsync(int cardId, CancellationToken cancel = default) => RefreshAsync(cardId, false, cancel);
 
-    private async Task RefreshAsync(int? only, CancellationToken cancel)
+    /// <summary>What may happen at once in one database, whoever asked for it.</summary>
+    private sealed class Lane
+    {
+        public readonly SemaphoreSlim Whole = new(1, 1);
+        public readonly SemaphoreSlim Queries = new(2, 2);
+    }
+
+    private static readonly ConcurrentDictionary<int, Lane> Lanes = new();
+
+    /// <param name="Version">The version that was read. A result for an older one is thrown away.</param>
+    private sealed record Reading(int CardId, int Version, CardResultRow Row, CardState State);
+
+    private async Task RefreshAsync(int? only, bool timed, CancellationToken cancel)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancel);
+        var paused = timed ? await Paused(db).Select(c => c.Id).ToListAsync(cancel) : [];
+        var cards = await Live(db).Where(c => (only == null || c.Id == only) && !paused.Contains(c.Id))
+            .Select(c => new { c.Id, c.ConnectionId }).ToListAsync(cancel);
+        // Side by side, so a slow or missing database does not hold up the others.
+        await Task.WhenAll(cards.GroupBy(c => c.ConnectionId)
+            .Select(g => RefreshDatabaseAsync(g.Key, g.Select(c => c.Id).ToList(), only is null, cancel)));
+
+        var cutoff = DateTime.UtcNow.AddDays(-90);
+        await db.Results.Where(r => r.RefreshedUtc < cutoff).ExecuteDeleteAsync(cancel);
+    }
+
+    private async Task RefreshDatabaseAsync(int connectionId, List<int> ids, bool whole, CancellationToken cancel)
+    {
+        var lane = Lanes.GetOrAdd(connectionId, _ => new Lane());
+        // Two full refreshes take turns. A single card does not wait for one.
+        if (whole) await lane.Whole.WaitAsync(cancel);
+        try
+        {
+            Connection? connection;
+            List<Card> cards;
+            await using (var db = await factory.CreateDbContextAsync(cancel))
+            {
+                connection = await db.Connections.AsNoTracking().SingleOrDefaultAsync(c => c.Id == connectionId, cancel);
+                cards = await Live(db).AsNoTracking().Include(c => c.Versions).Where(c => ids.Contains(c.Id)).ToListAsync(cancel);
+            }
+            if (connection is null || cards.Count == 0) return;
+            await SaveAsync(await ReadAsync(connection, cards, lane, cancel), cancel);
+        }
+        finally
+        {
+            if (whole) lane.Whole.Release();
+        }
+    }
+
+    private const string Unread = "Could not read the database.";
+
+    private static Reading Failed(Card card, string message, bool timedOut = false) =>
+        new(card.Id, Latest(card).Id, new CardResultRow { CardId = card.Id, Status = ResultStatus.Failed, Message = message, TimedOut = timedOut }, card.State);
+
+    private async Task<Reading[]> ReadAsync(Connection connection, List<Card> cards, Lane lane, CancellationToken cancel)
+    {
+        Reading[] All(string why) => cards.Select(c => Stamp(Failed(c, why), 0)).ToArray();
+
+        IDatabaseProvider provider;
+        CardRunner runner;
+        QueryContext context;
+        try
+        {
+            provider = Provider(connection);
+            runner = new CardRunner(provider);
+            context = new QueryContext(Today(connection.TimeZone), connection.FinancialYearStartMonth);
+        }
+        catch (CryptographicException)
+        {
+            return All("The saved connection details cannot be opened. An administrator can type them again under Databases.");
+        }
+
+        // Null while the database answers. One failed connection is enough: the other cards are not tried in turn.
+        string? lost = null;
+        async Task CheckAsync()
+        {
+            try
+            {
+                await provider.ReadCatalogAsync(cancel);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                lost = Unread;
+            }
+        }
+
+        await lane.Queries.WaitAsync(cancel);
+        try
+        {
+            await runner.LoadAsync(cancel);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning("Database {Database} could not be read: {Error}", connection.Id, error.GetType().Name);
+            return All(Unread);
+        }
+        finally
+        {
+            lane.Queries.Release();
+        }
+
+        var structure = new Lazy<Task<DatabaseStructure>>(() => ((IServerProvider)provider).ReadStructureAsync(cancel));
+        return await Task.WhenAll(cards.Select(async card =>
+        {
+            await lane.Queries.WaitAsync(cancel);
+            try
+            {
+                var timer = Stopwatch.StartNew();
+                if (lost is not null) return Stamp(Failed(card, lost), 0);
+                var reading = await ReadAsync(card, provider, runner, structure, context, cancel);
+                if (reading.Row is { Status: ResultStatus.Failed, TimedOut: false }) await CheckAsync();
+                return Stamp(reading, (int)timer.ElapsedMilliseconds);
+            }
+            finally
+            {
+                lane.Queries.Release();
+            }
+        }));
+    }
+
+    private static Reading Stamp(Reading reading, int milliseconds)
+    {
+        (reading.Row.DurationMs, reading.Row.RefreshedUtc) = (milliseconds, DateTime.UtcNow);
+        return reading;
+    }
+
+    private async Task<Reading> ReadAsync(Card card, IDatabaseProvider provider, CardRunner runner,
+        Lazy<Task<DatabaseStructure>> structure, QueryContext context, CancellationToken cancel)
+    {
+        var row = new CardResultRow { CardId = card.Id, Status = ResultStatus.Ok };
+        var state = card.State == CardState.NeedsFix ? CardState.Confirmed : card.State;
+        try
+        {
+            var definition = Current(card);
+            var result = await runner.RunAsync(definition, context, cancel);
+            if (provider is IServerProvider server)
+            {
+                try
+                {
+                    if (card.KnownValuesJson is not null && await NewValueAsync(server, await structure.Value, card, cancel) is { } news)
+                    {
+                        state = CardState.CheckMe;
+                        row.Message = news;
+                    }
+                    else if (state == CardState.CheckMe) state = CardState.Confirmed;
+                    if (result.ItemCount == 0)
+                        result = result with { NewestData = await NewestAsync(server, await structure.Value, definition, cancel) };
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // These are extra checks. The number itself was read.
+                    logger.LogWarning("Card {Card} could not be checked: {Error}", card.Id, error.GetType().Name);
+                }
+            }
+            row.ValuesJson = JsonSerializer.Serialize(result, CardDefinition.Json);
+        }
+        catch (CardInvalidException error)
+        {
+            // No value is shown: a number from a changed table could be wrong.
+            (row.Status, row.Message, state) = (ResultStatus.NeedsFix, error.Message, CardState.NeedsFix);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Only the type: database messages can contain values.
+            logger.LogWarning("Card {Card} failed to refresh: {Error}", card.Id, error.GetType().Name);
+            return error is TimeoutException ? Failed(card, error.Message, timedOut: true) : Failed(card, Unread);
+        }
+        return new Reading(card.Id, Latest(card).Id, row, state);
+    }
+
+    private async Task SaveAsync(Reading[] readings, CancellationToken cancel)
     {
         await Writing.WaitAsync(cancel);
         try
         {
             await using var db = await factory.CreateDbContextAsync(cancel);
-            var cards = await Live(db).Include(c => c.Versions).Where(c => only == null || c.Id == only).ToListAsync(cancel);
-            var used = cards.Select(c => c.ConnectionId).Distinct().ToList();
-            var connections = await db.Connections.Where(c => used.Contains(c.Id)).ToListAsync(cancel);
-
-            foreach (var connection in connections)
+            var ids = readings.Select(r => r.CardId).ToList();
+            var cards = await Live(db).Include(c => c.Versions).Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, cancel);
+            foreach (var (cardId, version, row, state) in readings)
             {
-                var provider = Provider(connection);
-                var runner = new CardRunner(provider);
-                DatabaseStructure? structure = null;
-                var context = new QueryContext(Today(connection.TimeZone), connection.FinancialYearStartMonth);
-                foreach (var card in cards.Where(c => c.ConnectionId == connection.Id))
-                {
-                    var row = new CardResultRow { CardId = card.Id };
-                    var timer = Stopwatch.StartNew();
-                    try
-                    {
-                        var definition = Current(card);
-                        var result = await runner.RunAsync(definition, context, cancel);
-                        row.Status = ResultStatus.Ok;
-                        if (card.State == CardState.NeedsFix) card.State = CardState.Confirmed;
-
-                        if (provider is IServerProvider server)
-                        {
-                            try
-                            {
-                                if (card.KnownValuesJson is not null || result.ItemCount == 0)
-                                    structure ??= await server.ReadStructureAsync(cancel);
-                                if (card.KnownValuesJson is not null && await NewValueAsync(server, structure!, card, cancel) is { } news)
-                                {
-                                    card.State = CardState.CheckMe;
-                                    row.Message = news;
-                                }
-                                else if (card.State == CardState.CheckMe) card.State = CardState.Confirmed;
-                                if (result.ItemCount == 0)
-                                    result = result with { NewestData = await NewestAsync(server, structure!, definition, cancel) };
-                            }
-                            catch (Exception error) when (error is not OperationCanceledException)
-                            {
-                                // These are extra checks. The number itself was read.
-                                logger.LogWarning("Card {Card} could not be checked: {Error}", card.Id, error.GetType().Name);
-                            }
-                        }
-                        row.ValuesJson = JsonSerializer.Serialize(result, CardDefinition.Json);
-                    }
-                    catch (CardInvalidException error)
-                    {
-                        // No value is shown: a number from a changed table could be wrong.
-                        row.Status = ResultStatus.NeedsFix;
-                        row.Message = error.Message;
-                        card.State = CardState.NeedsFix;
-                    }
-                    catch (Exception error) when (error is not OperationCanceledException)
-                    {
-                        // Only the type: database messages can contain values.
-                        logger.LogWarning("Card {Card} failed to refresh: {Error}", card.Id, error.GetType().Name);
-                        row.Status = ResultStatus.Failed;
-                        row.Message = error is TimeoutException ? error.Message : "Could not read the database.";
-                    }
-                    row.DurationMs = (int)timer.ElapsedMilliseconds;
-                    row.RefreshedUtc = DateTime.UtcNow;
-                    db.Results.Add(row);
-                }
+                // Changed, taken back or removed while it was read: the number belongs to a rule that is gone.
+                if (!cards.TryGetValue(cardId, out var card) || Latest(card).Id != version) continue;
+                card.State = state;
+                if (row.TimedOut && await db.Results.Where(r => r.CardId == cardId).OrderByDescending(r => r.Id)
+                        .Take(TimeoutsUntilPause - 1).CountAsync(r => r.TimedOut, cancel) == TimeoutsUntilPause - 1)
+                    row.Message = "Too slow three times in a row, so timed refresh leaves it out until you press Refresh now.";
+                db.Results.Add(row);
             }
             await db.SaveChangesAsync(cancel);
-            var cutoff = DateTime.UtcNow.AddDays(-90);
-            await db.Results.Where(r => r.RefreshedUtc < cutoff).ExecuteDeleteAsync(cancel);
         }
         finally
         {
@@ -245,8 +375,19 @@ public sealed class DashboardService(
         }
 
         if (range is not null)
+        {
+            // Each database is opened once. Null means it did not answer, so its other cards are not tried.
+            var opened = new Dictionary<int, (CardRunner, QueryContext)?>();
             for (var i = 0; i < list.Count; i++)
-                list[i] = await InRangeAsync(db, list[i], range, cancel);
+                if (!HasRange(list[i])) list[i] = list[i] with { InRange = false };
+                else
+                {
+                    var database = databases[cards[i].ConnectionId];
+                    if (!opened.TryGetValue(database.Id, out var source))
+                        opened[database.Id] = source = await OpenAsync(database, range, cancel);
+                    list[i] = await InRangeAsync(list[i], source, cancel);
+                }
+        }
 
         return Urgency.Order(list, c => c.Definition.Category, c => c.Result?.OldestItem, c => c.SortOrder,
             c => c.Result is null ? 0 : Display.AtRisk(c.Definition, c.Result)).ToList();
@@ -264,21 +405,38 @@ public sealed class DashboardService(
         return definition.Filters.Select(f => RuleText.Condition(f, definition, labels)).ToList();
     }
 
-    private async Task<DashboardCard> InRangeAsync(AppDbContext db, DashboardCard card, CardDates range, CancellationToken cancel)
+    // A watched card compares whole months of its own, so chosen dates do not apply.
+    private static bool HasRange(DashboardCard card) =>
+        card.Definition.RangeDate() is not null && card.Definition.Watch is null && card.Status != ResultStatus.NeedsFix;
+
+    private async Task<(CardRunner, QueryContext)?> OpenAsync(Connection connection, CardDates range, CancellationToken cancel)
     {
-        // A watched card compares whole months of its own, so chosen dates do not apply.
-        if (card.Definition.RangeDate() is null || card.Definition.Watch is not null || card.Status == ResultStatus.NeedsFix)
-            return card with { InRange = false };
         try
         {
-            var (provider, context) = await OpenAsync(db, card.Id, range, cancel);
-            var result = await new CardRunner(provider).RunAsync(card.Definition, context, cancel);
+            var runner = new CardRunner(Provider(connection));
+            await runner.LoadAsync(cancel);
+            return (runner, new QueryContext(Today(connection.TimeZone), connection.FinancialYearStartMonth) { From = range.From, To = range.To });
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning("Database {Database} could not be read: {Error}", connection.Id, error.GetType().Name);
+            return null;
+        }
+    }
+
+    private async Task<DashboardCard> InRangeAsync(DashboardCard card, (CardRunner Runner, QueryContext Context)? source, CancellationToken cancel)
+    {
+        var failed = card with { InRange = true, Status = ResultStatus.Failed, Message = Unread, Result = null };
+        if (source is not { } open) return failed;
+        try
+        {
+            var result = await open.Runner.RunAsync(card.Definition, open.Context, cancel);
             return card with { InRange = true, Status = ResultStatus.Ok, Message = null, Result = result, RefreshedUtc = DateTime.UtcNow };
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             logger.LogWarning("Card {Card} failed for a date range: {Error}", card.Id, error.GetType().Name);
-            return card with { InRange = true, Status = ResultStatus.Failed, Message = "Could not read the database.", Result = null };
+            return failed;
         }
     }
 
@@ -565,8 +723,9 @@ public sealed class DashboardService(
         ? DateTime.Now
         : TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, timeZone));
 
-    private static CardDefinition Current(Card card) =>
-        CardDefinition.Parse(card.Versions.OrderByDescending(v => v.Id).First().DefinitionJson);
+    private static CardVersion Latest(Card card) => card.Versions.OrderByDescending(v => v.Id).First();
+
+    private static CardDefinition Current(Card card) => CardDefinition.Parse(Latest(card).DefinitionJson);
 
     private IDatabaseProvider Provider(Connection connection) => connection.DbType == "sqlite"
         ? new SqliteProvider(_protector.Unprotect(connection.ProtectedSettings))

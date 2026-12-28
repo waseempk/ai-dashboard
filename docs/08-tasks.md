@@ -16,7 +16,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 7 | [Rebuild and test the installer](#7-rebuild-and-test-the-installer) | Operations | High | Needs you |
 | 8 | [Try the real AI service](#8-try-the-real-ai-service) | Quality | High | Needs you |
 | | **P1: before a paid release** | | | |
-| 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | To do |
+| 9 | [Make refresh safe for slow databases](#9-make-refresh-safe-for-slow-databases) | Architecture | Medium | Done |
 | 10 | [Run all tests on every push](#10-run-all-tests-on-every-push) | Operations | Medium | To do |
 | 11 | [Access per database](#11-access-per-database) | Security | Medium | To do |
 | 12 | [Share totals without rows](#12-share-totals-without-rows) | Security | Medium | To do |
@@ -178,8 +178,13 @@ after three timeouts does not exist, and results are saved only at the end.
 - After a failed connection, the remaining cards of that database are not each tried in turn.
 - A card that times out three times in a row is left out of the timer until someone refreshes it by hand, and says so.
 - Results are saved as each database finishes.
-- Approving or changing a card does not wait for a full refresh that is running. Today they share one lock.
+- Approving or changing a card does not wait for a full refresh that is running.
 - Choosing dates on the dashboard reads the table catalogue once per database, not once per card.
+
+**Result (28 December 2026).** Each database is refreshed on its own, two queries at once. A result for a card that was changed
+or taken back while it was read is thrown away. Timeouts are recorded in a new column, `Results.TimedOut`, added by a
+migration that copies the data first. 231 tests pass, with real lock timeouts on SQL Server; the 6 that need PostgreSQL, MySQL
+or MariaDB were skipped. Also tried in the browser on data from the version before.
 
 ### 10. Run all tests on every push
 

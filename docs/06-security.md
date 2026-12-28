@@ -109,6 +109,7 @@ No keyword block list is relied on. Views chosen as sources can call functions i
 | Queries at once per database | 1 during analysis, 2 during refresh |
 | Catalog and sample query timeout | 10 seconds |
 | Card query timeout | 30 seconds |
+| Card too slow three times in a row | Left out of timed refresh until refreshed by hand |
 | Lock wait | 2 seconds |
 | Total analysis time | 5 minutes, then stop with what it has |
 | Tables studied in detail | 60 at most, unless the user adds more |

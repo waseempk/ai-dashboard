@@ -27,7 +27,7 @@ public sealed class RefreshTimer(
 
                 attempted = DateTime.UtcNow;
                 using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<DashboardService>().RefreshAsync(stopping);
+                await scope.ServiceProvider.GetRequiredService<DashboardService>().RefreshTimedAsync(stopping);
                 // The wait starts when a long refresh ends, or it would start again at once.
                 attempted = DateTime.UtcNow;
             }
