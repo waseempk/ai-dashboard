@@ -257,6 +257,19 @@ else
     </section>
 }
 
+@if (_cards is not null)
+{
+    @if (_added is not null)
+    {
+        <MudAlert Severity="Severity.Success" Class="my-3">
+            "@_added" was added.
+            <MudLink Href="@($"/add?text={Uri.EscapeDataString($"What needs attention in {_added}")}")">Ask for one card about it</MudLink>, or
+            <MudLink Href="/suggest?step=3">get new suggestions</MudLink>, which replace the cards still waiting.
+        </MudAlert>
+    }
+    <TablesUsed Added="a => _added = a.Name" />
+}
+
 @if (_leftOut.Count > 0)
 {
     <section class="box ideas">
@@ -280,7 +293,7 @@ else
     private CardPreview? _preview;
     private int _index;
     private bool _busy, _fixing;
-    private string? _error, _text, _date;
+    private string? _error, _text, _date, _added;
     private readonly CancellationTokenSource _leaving = new();
 
     [SupplyParameterFromQuery(Name = "card")] public int? CardId { get; set; }

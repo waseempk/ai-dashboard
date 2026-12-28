@@ -215,16 +215,7 @@ else
                     }
                 </details>
             }
-            <details class="more">
-                <summary>Add something that is missing</summary>
-                <div class="fields">
-                    <MudTextField @bind-Value="_newName" Label="What you call it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" />
-                    <MudAutocomplete T="string" @bind-Value="_newTable" SearchFunc="SearchTables" Label="The table that holds it"
-                                     Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" />
-                </div>
-                <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddEntity"
-                           Disabled="@(string.IsNullOrWhiteSpace(_newName) || _newTable is null)">Add</MudButton>
-            </details>
+            <TablesUsed Saves="false" Added="AddTopic" />
             <details class="more">
                 <summary>Details (tables)</summary>
                 <ul>
@@ -269,6 +260,10 @@ else
                     </ul>
                 </div>
             }
+            @if (_admin)
+            {
+                <TablesUsed Added="TopicSavedAsync" />
+            }
             <p class="muted">The app connects your tables by itself, and asks you about a connection only when it is not sure and a card needs it.</p>
             <p class="muted">Two AI analysts propose cards and a reviewer checks them: three AI requests. No rows are sent.</p>
             <div class="actions">
@@ -298,15 +293,17 @@ else
     private static readonly string ColumnsLabel =
         $"See what can be sent next: the columns of at most {CardSuggester.SelectionCandidates} of these tables";
 
+    /// <summary>3 to come straight to what to show, when the setup was done before.</summary>
+    [SupplyParameterFromQuery] public int? Step { get; set; }
+
     private BusinessProfile? _profile;
     private UnderstandScreen? _understand;
     private SuggestScreen? _screen;
-    private DatabaseStructure? _structure;
     private List<BusinessGoal> _goals = [];
     // Decided when the step opens, so that a topic does not move when it is ticked.
     private List<BusinessEntity> _topics = [], _moreTopics = [];
     private (string Text, string? Link, string? Action)? _problem;
-    private string? _error, _working, _note, _newName, _newTable;
+    private string? _error, _working, _note;
     private CancellationTokenSource? _running;
     private bool _admin, _ready;
     /// <summary>The first time: cards first, questions about the business later.</summary>
@@ -346,7 +343,7 @@ else
             // A system identified before there were checklists gets them from its kind.
             if (_profile is { Areas.Count: 0 }) _profile.Areas = Catalogue.Guess(_profile.SystemType);
             // Editors use what the administrator set up and choose only what to see.
-            if (!_admin) await GoAsync(3);
+            if (!_admin || (Step == 3 && _profile is not null)) await GoAsync(3);
             else if (_profile is null)
             {
                 _understand = await Reviews.PrepareUnderstandAsync();
@@ -369,11 +366,7 @@ else
         _error = null;
         try
         {
-            if (step == 2)
-            {
-                _structure = await Connections.StructureAsync();
-                (_topics, _moreTopics) = _profile!.Topics();
-            }
+            if (step == 2) (_topics, _moreTopics) = _profile!.Topics();
             if (step == 3)
             {
                 LoadGoals();
@@ -426,22 +419,25 @@ else
         if (on) _profile.Areas.Add(area);
     }
 
-    private Task<IEnumerable<string>> SearchTables(string? text, CancellationToken cancel) =>
-        Task.FromResult(_structure!.Tables.Select(t => t.Name)
-            .Where(x => string.IsNullOrWhiteSpace(text) || x.Contains(text, StringComparison.OrdinalIgnoreCase)));
-
     private RenderFragment<BusinessEntity> Topic => topic =>
         @<label class="goal">
             <input type="checkbox" @bind="topic.Use" />
             <span><strong>@topic.Name</strong><br /><span class="muted">@topic.Description</span></span>
         </label>;
 
-    private void AddEntity()
+    private void AddTopic((string Name, string Table) added)
     {
-        var added = new BusinessEntity(_newName!.Trim(), "Added by you.", [_newTable!]) { ByHand = true };
-        _profile!.Entities.Add(added);
-        _topics.Add(added);
-        (_newName, _newTable) = (null, null);
+        _profile!.Add(added.Name, added.Table);
+        (_topics, _moreTopics) = _profile.Topics();
+    }
+
+    // The profile was saved and the tables studied, so what would be sent has changed.
+    private async Task TopicSavedAsync()
+    {
+        var goals = _goals;
+        _profile = await Connections.ProfileAsync();
+        _screen = await Reviews.PrepareAsync(offerValues: true);
+        _goals = goals;
     }
 
     // The chosen things decide which tables are studied, and so which links are found.

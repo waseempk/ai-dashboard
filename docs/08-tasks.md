@@ -49,7 +49,7 @@ Worked on one at a time, from the top. A task is done when its "Done when" list 
 | 36 | [Let the AI see every table name](#36-let-the-ai-see-every-table-name) | Quality | Medium | Done |
 | 37 | [Limit the tables of each topic](#37-limit-the-tables-of-each-topic) | Architecture | Medium | Done |
 | 38 | [Choose cards for value and variety](#38-choose-cards-for-value-and-variety) | Quality | Medium | Done |
-| 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | To do |
+| 39 | [Say what was left out](#39-say-what-was-left-out) | UX | Medium | Done |
 
 ## P0: before any pilot
 
@@ -543,3 +543,7 @@ The other cards are offered by topic, or all together.
 - One line says how much was used, such as "Used 34 of 1,000 tables. Something missing?".
 - It opens a search over all tables, and a chosen one becomes a topic.
 - The reason a table was left out is shown there.
+
+**Result (28 December 2026).** The line is under the waiting cards, and in steps 2 and 3 of the setup. It opens a search over all tables with the reason for each one that is not used.
+An administrator can choose a table and name it; it becomes a topic, or ticks the topic that was already there, and is studied with what it points to. Tables and
+links shows the same reasons. Editors see the reasons but cannot add.

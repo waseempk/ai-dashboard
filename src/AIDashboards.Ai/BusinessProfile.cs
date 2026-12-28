@@ -27,6 +27,14 @@ public sealed record BusinessProfile
     public List<string> Areas { get; set; } = [];
     public List<BusinessEntity> Entities { get; set; } = [];
     public List<BusinessGoal> Goals { get; set; } = [];
+    /// <summary>Adds a topic by hand. One the AI found and that is mainly about the same table is ticked instead.</summary>
+    public void Add(string name, string table)
+    {
+        var known = Entities.FindIndex(e => !e.Use && e.Tables.FirstOrDefault() == table);
+        if (known >= 0) Entities[known] = Entities[known] with { Use = true, ByHand = true };
+        else Entities.Add(new BusinessEntity(name, "Added by you.", [table]) { ByHand = true });
+    }
+
     /// <summary>The topics to show at once, and those to keep under "Show more". A ticked one is never hidden.</summary>
     public (List<BusinessEntity> First, List<BusinessEntity> More) Topics()
     {

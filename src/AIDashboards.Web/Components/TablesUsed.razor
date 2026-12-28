@@ -1,0 +1,140 @@
+@using AIDashboards.Ai
+@using AIDashboards.Core
+@using AIDashboards.Db
+@inject ConnectionService Connections
+@inject ICurrentUser Current
+@implements IDisposable
+
+@* How much of the database is used, with a search over the rest. A table chosen here becomes a topic. *@
+@if (_analysis is { } analysis)
+{
+    <details class="more">
+        <summary>Used @analysis.Tables.Count(t => t.Chosen).ToString("N0") of @analysis.Tables.Count.ToString("N0") tables. Something missing?</summary>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="my-2">@_error</MudAlert>
+        }
+        @if (_working is not null)
+        {
+            <p>Studying "@_working" and what it points to. Nothing is sent.</p>
+            <MudProgressLinear Indeterminate="true" Class="my-3" aria-label="Working" />
+        }
+        else
+        {
+            <MudTextField @bind-Value="_search" Label="Find a table" Immediate="true" Clearable="true" MaxLength="100" />
+            var matches = analysis.Tables.Where(Matches).OrderBy(t => t.Chosen).ThenBy(t => t.LeftOut is not null).ThenByDescending(t => t.Score).ToList();
+            @if (matches.Count == 0)
+            {
+                <p class="muted">No table has that in its name.</p>
+            }
+            else
+            {
+                <table class="grid">
+                    <thead><tr><th>Table</th><th>Why it is not used</th><th><span class="sr">Use it</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var table in matches.Take(Shown))
+                        {
+                            <tr>
+                                <td>@table.Name</td>
+                                <td>@(ConnectionService.WhyNotUsed(table, analysis, _profile) ?? "It is used")</td>
+                                <td>
+                                    @if (_admin && !table.Chosen)
+                                    {
+                                        <button type="button" class="quiet-button" aria-label="@($"Use {table.Name}")" @onclick="() => Pick(table.Name)">Use it</button>
+                                    }
+                                </td>
+                            </tr>
+                            @if (_table == table.Name)
+                            {
+                                <tr>
+                                    <td colspan="3">
+                                        <MudTextField @bind-Value="_name" Label="@($"What do you call what is in {table.Name}?")" Variant="Variant.Outlined"
+                                                      Margin="Margin.Dense" MaxLength="60" Immediate="true" />
+                                        <MudButton Variant="Variant.Outlined" Class="mt-2" OnClick="AddAsync"
+                                                   Disabled="@(string.IsNullOrWhiteSpace(_name))">Add it</MudButton>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+                @if (matches.Count > Shown)
+                {
+                    <p class="muted">Showing @Shown of @matches.Count.ToString("N0"). Type part of a name to find another.</p>
+                }
+            }
+            @if (!_admin)
+            {
+                <p class="muted">An administrator can add a table that is missing.</p>
+            }
+        }
+    </details>
+}
+
+@code {
+    /// <summary>Called when a table was chosen, with the name of its topic. The page may still have to save it.</summary>
+    [Parameter] public EventCallback<(string Name, string Table)> Added { get; set; }
+    /// <summary>False when the page saves the topic itself, together with other changes.</summary>
+    [Parameter] public bool Saves { get; set; } = true;
+
+    private const int Shown = 10;
+    private AnalysisResult? _analysis;
+    private BusinessProfile? _profile;
+    private bool _admin;
+    private string? _search, _table, _name, _error, _working;
+    private readonly CancellationTokenSource _leaving = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _admin = (await Current.GetAsync()).IsAdmin;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        _analysis = (await Connections.LatestAnalysisAsync())?.Result;
+        _profile = await Connections.ProfileAsync();
+    }
+
+    private bool Matches(AnalysedTable table) =>
+        string.IsNullOrWhiteSpace(_search) ? !table.Chosen : table.Name.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private void Pick(string table)
+    {
+        var words = RuleText.Words(table).Trim();
+        (_table, _name) = (table, words.Length == 0 ? table : char.ToUpperInvariant(words[0]) + words[1..]);
+    }
+
+    private async Task AddAsync()
+    {
+        var (name, table) = (_name!.Trim(), _table!);
+        _error = null;
+        try
+        {
+            if (Saves)
+            {
+                _working = name;
+                await Connections.AddTopicAsync(name, table, _leaving.Token);
+                await LoadAsync();
+            }
+            (_table, _name, _search) = (null, null, null);
+            await Added.InvokeAsync((name, table));
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            _error = DatabaseKinds.Describe(error);
+        }
+        finally
+        {
+            _working = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        _leaving.Cancel();
+        _leaving.Dispose();
+    }
+}

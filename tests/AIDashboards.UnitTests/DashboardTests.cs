@@ -894,6 +894,56 @@ public sealed class DashboardServiceTests
     }
 
     [SqlServerFact]
+    public async Task A_table_that_was_not_used_says_why_and_can_become_a_topic()
+    {
+        using var app = new App();
+        await app.StartAsync();
+        app.Database.Sql("""
+            CREATE TABLE Machines (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Machines VALUES (1, 'a');
+            CREATE TABLE Parts (Id int PRIMARY KEY, MachineId int REFERENCES Machines(Id)); INSERT INTO Parts VALUES (1, 1);
+            CREATE TABLE Regions (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Regions VALUES (1, 'a');
+            CREATE TABLE Staff (Id int PRIMARY KEY, Name varchar(20)); INSERT INTO Staff VALUES (1, 'a');
+            CREATE TABLE Refunds (Id int PRIMARY KEY);
+            """);
+        async Task<string?> WhyAsync(string table)
+        {
+            var result = (await app.Connections.LatestAnalysisAsync())!.Value.Result;
+            return ConnectionService.WhyNotUsed(result.Tables.Single(t => t.Name == table), result, await app.Connections.ProfileAsync());
+        }
+
+        // Without topics a table is only added to the others.
+        await app.Connections.StudyAgainAsync(new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        await app.Connections.AddTopicAsync("Refunds", "Refunds", default);
+        Assert.Null(await app.Connections.ProfileAsync());
+        Assert.Null(await WhyAsync("Refunds"));
+        Assert.Null(await WhyAsync("Staff"));
+        await app.Connections.AnalyseAsync(null, new Progress<AIDashboards.Db.AnalysisProgress>(), default);
+        Assert.Equal("Empty", await WhyAsync("Refunds"));
+
+        await app.Connections.SaveProfileAsync(new AIDashboards.Ai.BusinessProfile
+        {
+            Entities = [new("Orders", "", ["Orders"]), new("Areas", "", ["Regions"]) { Use = false }],
+        });
+        await app.Connections.StudyTopicsAsync(default);
+        Assert.Null(await WhyAsync("Orders"));
+        Assert.Equal("Belongs to \"Areas\", which is not ticked", await WhyAsync("Regions"));
+        Assert.Equal("Not part of a ticked topic", await WhyAsync("Parts"));
+        await app.Connections.SetChosenAsync("Staff", false);
+        Assert.Equal("Turned off by hand", await WhyAsync("Staff"));
+
+        // What it points to comes with it, and a topic that was there is ticked, not made twice.
+        await app.Connections.AddTopicAsync("Spare parts", "Parts", default);
+        Assert.Null(await WhyAsync("Parts"));
+        Assert.Null(await WhyAsync("Machines"));
+        await app.Connections.AddTopicAsync("Regions", "Regions", default);
+        Assert.Null(await WhyAsync("Regions"));
+        Assert.Equal(["Orders", "Areas", "Spare parts"], (await app.Connections.ProfileAsync())!.Entities.Where(e => e.Use).Select(e => e.Name));
+
+        app.Signed = new(1, "admin", UserRole.Editor);
+        await Assert.ThrowsAnyAsync<Exception>(() => app.Connections.AddTopicAsync("Staff", "Staff", default));
+    }
+
+    [SqlServerFact]
     public async Task A_slow_card_holds_up_nothing_else_and_leaves_the_timer_after_three_timeouts()
     {
         using var app = new App();

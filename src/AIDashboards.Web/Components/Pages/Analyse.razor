@@ -60,7 +60,7 @@ else
         }
         <div class="d-flex align-center mb-3">
             <MudText>
-                @found.Tables.Count tables and views found, @found.Tables.Count(t => t.Chosen) chosen.
+                Used @found.Tables.Count(t => t.Chosen).ToString("N0") of @found.Tables.Count.ToString("N0") tables and views.
                 Studied @analysis.TakenUtc.ToLocalTime().ToString("dd MMM, HH:mm").
             </MudText>
             <MudSpacer />
@@ -160,7 +160,9 @@ else
         }
     }
 
-    private async Task LoadAsync() => _analysis = await Connections.LatestAnalysisAsync();
+    private AIDashboards.Ai.BusinessProfile? _profile;
+
+    private async Task LoadAsync() => (_analysis, _profile) = (await Connections.LatestAnalysisAsync(), await Connections.ProfileAsync());
 
     private async Task ChooseAsync(AnalysedTable table, bool chosen)
     {
@@ -172,8 +174,8 @@ else
     private bool Matches(AnalysedTable table) =>
         string.IsNullOrWhiteSpace(_search) || table.Name.Contains(_search, StringComparison.OrdinalIgnoreCase);
 
-    private static string Notes(AnalysedTable table) =>
-        table.Problem ?? table.LeftOut ??
+    private string Notes(AnalysedTable table) =>
+        table.Problem ?? ConnectionService.WhyNotUsed(table, _analysis!.Value.Result, _profile) ??
         (table.StatusColumns.Count > 0 ? $"Status-like: {string.Join(", ", table.StatusColumns)}" : "");
 
     public void Dispose() => _running?.Cancel();

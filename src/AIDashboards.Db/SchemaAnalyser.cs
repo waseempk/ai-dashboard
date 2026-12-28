@@ -45,6 +45,13 @@ public sealed record AnalysisResult
     public string Fingerprint { get; init; } = "";
     /// <summary>Set when the time limit stopped the work early.</summary>
     public bool Partial { get; set; }
+
+    /// <summary>
+    /// Before there were limits the setup marked every table as decided by somebody. In such a result that says
+    /// nothing about what was chosen by hand.
+    /// </summary>
+    [JsonIgnore]
+    public bool MarkedBySetup => Tables.Count > 0 && Tables.All(t => t.ChosenByUser is not null) && !Tables.Any(t => t.ForTopic);
 }
 
 public sealed record TableChoices(IReadOnlySet<string> Added, IReadOnlySet<string> Removed)

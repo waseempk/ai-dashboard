@@ -334,11 +334,38 @@ public sealed class ConnectionService(
     public async Task StudyTopicsAsync(CancellationToken cancel) =>
         await AnalyseAsync(await ChoicesAsync(true), new Progress<AnalysisProgress>(), cancel);
 
+    /// <summary>Makes a table into a topic and studies it with what it points to.</summary>
+    public async Task AddTopicAsync(string name, string table, CancellationToken cancel)
+    {
+        await current.RequireAsync(UserRole.Admin);
+        if (await ProfileAsync() is not { } profile || !profile.Entities.Any(e => e.Use))
+        {
+            // Without topics the tables are chosen by score, and one topic must not replace all of them.
+            await SetChosenAsync(table, true);
+            await StudyAgainAsync(new Progress<AnalysisProgress>(), cancel);
+            return;
+        }
+        profile.Add(name, table);
+        await SaveProfileAsync(profile);
+        await StudyTopicsAsync(cancel);
+    }
+
+    /// <summary>In words for the owner, or null for a table that is used.</summary>
+    public static string? WhyNotUsed(AnalysedTable table, AnalysisResult analysis, BusinessProfile? profile)
+    {
+        if (table.Chosen) return null;
+        if (table.ChosenByUser == false && !analysis.MarkedBySetup) return "Turned off by hand";
+        if (table.LeftOut is not null) return table.LeftOut;
+        var topics = profile?.Entities.Where(e => e.Tables.Contains(table.Name)).ToList() ?? [];
+        if (topics.Any(e => e.Use)) return "There was no room: the most important tables of each topic are used";
+        if (topics.Count > 0) return $"Belongs to \"{topics[0].Name}\", which is not ticked";
+        return analysis.MarkedBySetup || analysis.Tables.Any(t => t.ForTopic) ? "Not part of a ticked topic" : "Other tables looked more important";
+    }
+
     private async Task<TableChoices> ChoicesAsync(bool forTopics)
     {
-        var tables = (await LatestAnalysisAsync())?.Result.Tables ?? [];
-        // Before there were limits the setup marked every table as decided by somebody, so that says nothing.
-        var marked = tables.Count > 0 && tables.All(t => t.ChosenByUser is not null) && !tables.Any(t => t.ForTopic);
+        var last = (await LatestAnalysisAsync())?.Result ?? new AnalysisResult();
+        var (tables, marked) = (last.Tables, last.MarkedBySetup);
         var topics = forTopics || marked || tables.Any(t => t.ForTopic)
             ? (await ProfileAsync())?.Entities.Where(e => e.Use).ToList() ?? [] : [];
         var byHand = marked && topics.Count > 0 ? [] : tables;
